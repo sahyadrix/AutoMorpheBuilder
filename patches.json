@@ -380,7 +380,7 @@
     }
   },
   "k4z3x0r/kazexor-patches": {
-    "app.morphe.google.android.apps.photos": {
+    "com.google.android.apps.photos": {
       "120Hz gallery refresh & keep viewer awake": true,
       "AMOLED pure black dark theme": true,
       "Biometric & PBKDF2 PIN app lock": true,
@@ -393,7 +393,7 @@
       "Hide Google One, storage & print store promos": true,
       "Hide Memories nags & top stories carousel": true,
       "Immich and WebDAV Configuration Preview": true,
-      "Install beside stock Photos (Clone)": true,
+      "Install beside stock Photos (Clone)": false,
       "Lift 200 MiB media cap to 10 GiB (4K)": true,
       "Live EXIF & camera info viewer HUD": true,
       "Local face clustering & private album filters": true,
