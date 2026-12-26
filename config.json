@@ -24,42 +24,58 @@
       "apkmirror_path": "redditinc/reddit",
       "display_name": "Reddit"
     },
-    "com.sofascore.results": {
-      "name": "sofascore",
-      "repo": "heval99/Heval-Morphe-Patches",
+    "com.thesortdapp.sortd": {
+      "name": "albo",
+      "repo": "hxreborn/morphe-patches",
       "branch": "main",
-      "apkmirror_path": "sofascore/soccer-scores-and-sports-livescore-sofascore",
-      "display_name": "Sofascore"
+      "display_name": "Albo"
     },
-    "tv.twitch.android.app": {
-      "name": "twitch",
-      "repo": "jordanwoodson/lurk-morphe-patches",
+    "com.google.android.apps.photos": {
+      "name": "gphotos",
+      "repo": "k4z3x0r/kazexor-patches",
       "branch": "main",
-      "apkmirror_path": "twitch-interactive-inc/twitch-live-streaming",
-      "display_name": "Twitch"
+      "apkmirror_path": "google-inc/photos",
+      "min_sdk": 32,
+      "display_name": "Google Photos"
     },
-    "com.kevinforeman.nzb360": {
-      "name": "nzb360",
-      "repo": "rushiranpise/morphe-patches",
+    "sbrowserx.com.sec.android.app.sbrowser": {
+      "source_package": "com.sec.android.app.sbrowser",
+      "name": "sbrowserx",
+      "repo": "vortexnode/SBrowserX",
       "branch": "main",
-      "apkmirror_path": "kevin-foreman/nzb360",
-      "pin_patch_tag": "v1.18.3",
-      "display_name": "NZB360"
+      "apkmirror_path": "samsung-electronics-co-ltd/samsung-browser",
+      "display_name": "SBrowserX"
     },
-    "org.mozilla.firefox": {
-      "name": "firefox",
-      "repo": "heval99/Heval-Morphe-Patches",
+    "com.tradingview.tradingviewapp": {
+      "name": "tradingview",
+      "repo": "hxreborn/morphe-patches",
       "branch": "main",
-      "apkmirror_path": "mozilla/firefox",
-      "display_name": "Firefox",
-      "additional_patch_repos": ["d0nj/morphe-patches"]
+      "apkmirror_path": "tradingview-inc/tradingview",
+      "display_name": "TradingView"
     },
-    "com.flightradar24free": {
-      "name": "flightradar24",
-      "repo": "rushiranpise/morphe-patches",
+    "com.facebook.katana": {
+      "name": "facebook",
+      "repo": "SysAdminDoc/Hushfacebook",
       "branch": "main",
-      "apkmirror_path": "flightradar24-ab/flightradar24-flight-tracker-2",
-      "display_name": "Flightradar24"
+      "apkmirror_path": "facebook-2/facebook",
+      "min_sdk": 30,
+      "display_name": "Facebook"
+    },
+    "com.facebook.orca": {
+      "name": "messenger",
+      "repo": "SysAdminDoc/HushMessenger",
+      "branch": "main",
+      "apkmirror_path": "facebook-2/messenger",
+      "min_sdk": 28,
+      "display_name": "Messenger"
+    },
+    "com.twitter.android": {
+      "name": "x",
+      "repo": "crimera/piko",
+      "branch": "main",
+      "apkmirror_path": "x-corp/twitter",
+      "min_sdk": 28,
+      "display_name": "X"
     }
   },
   "cli": {
