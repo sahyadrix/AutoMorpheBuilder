@@ -35,14 +35,12 @@
         }
       }
     },
-    "app.morphe.google.android.apps.photos": {
-      "source_package": "com.google.android.apps.photos",
+    "com.google.android.apps.photos": {
       "name": "gphotos",
       "repo": "k4z3x0r/kazexor-patches",
       "branch": "main",
       "apkmirror_path": "google-inc/photos",
-      "min_sdk": 32,
-      "display_name": "Google Photos",
+      "display_name": "Photos",
       "patch_options": {
         "Install beside stock Photos (Clone)": {
           "clonePackageName": "app.morphe.google.android.apps.photos"
