@@ -41,6 +41,8 @@
       "patch_options": {
         "Install beside stock Photos (Clone)": {
           "clonePackageName": "app.morphe.google.android.apps.photos"
+        }
+      }
     },
     "sbrowserx.com.sec.android.app.sbrowser": {
       "source_package": "com.sec.android.app.sbrowser",
