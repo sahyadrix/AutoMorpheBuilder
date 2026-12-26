@@ -28,7 +28,12 @@
       "name": "albo",
       "repo": "hxreborn/morphe-patches",
       "branch": "main",
-      "display_name": "Albo"
+      "display_name": "Albo",
+      "patch_options": {
+        "GmsCore support": {
+          "microGVersion": "8"
+        }
+      }
     },
     "app.morphe.google.android.apps.photos": {
       "source_package": "com.google.android.apps.photos",
@@ -41,6 +46,9 @@
       "patch_options": {
         "Install beside stock Photos (Clone)": {
           "clonePackageName": "app.morphe.google.android.apps.photos"
+        },
+        "GmsCore / MicroG-RE support": {
+          "microgVariant": "morphe_gms"
         }
       }
     },
@@ -57,7 +65,12 @@
       "repo": "hxreborn/morphe-patches",
       "branch": "main",
       "apkmirror_path": "tradingview-inc/tradingview",
-      "display_name": "TradingView"
+      "display_name": "TradingView",
+      "patch_options": {
+        "GmsCore support": {
+          "microGVersion": "8"
+        }
+      }
     },
     "com.facebook.katana": {
       "name": "facebook",
@@ -65,7 +78,12 @@
       "branch": "main",
       "apkmirror_path": "facebook-2/facebook",
       "min_sdk": 30,
-      "display_name": "Facebook"
+      "display_name": "Facebook",
+      "patch_options": {
+        "GmsCore support": {
+          "gmsCoreVendorGroupId": "app.morphe"
+        }
+      }
     },
     "com.facebook.orca": {
       "name": "messenger",
@@ -73,7 +91,12 @@
       "branch": "main",
       "apkmirror_path": "facebook-2/messenger",
       "min_sdk": 28,
-      "display_name": "Messenger"
+      "display_name": "Messenger",
+      "patch_options": {
+        "GmsCore support": {
+          "gmsCoreVendorGroupId": "app.morphe"
+        }
+      }
     },
     "com.twitter.android": {
       "name": "x",
