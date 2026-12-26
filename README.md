@@ -8,8 +8,8 @@
 [![CodeQL](https://img.shields.io/github/actions/workflow/status/sahyadrix/AutoMorpheBuilder/codeql.yml?branch=main&label=CodeQL)](https://github.com/sahyadrix/AutoMorpheBuilder/actions/workflows/codeql.yml)
 [![Build](https://img.shields.io/github/actions/workflow/status/sahyadrix/AutoMorpheBuilder/morphe-build.yml?branch=main&label=Build)](https://github.com/sahyadrix/AutoMorpheBuilder/actions/workflows/morphe-build.yml)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
-[![GitHub stars](https://img.shields.io/github/stars/sahyadrix/AutoMorpheBuilder)](https://github.com/nxn94/AutoMorpheBuilder)
-[![GitHub forks](https://img.shields.io/github/forks/sahyadrix/AutoMorpheBuilder)](https://github.com/nxn94/AutoMorpheBuilder/forks)
+[![GitHub stars](https://img.shields.io/github/stars/sahyadrix/AutoMorpheBuilder)](https://github.com/sahyadrix/AutoMorpheBuilder)
+[![GitHub forks](https://img.shields.io/github/forks/sahyadrix/AutoMorpheBuilder)](https://github.com/sahyadrix/AutoMorpheBuilder/forks)
 
 
 GitHub Actions pipeline that builds patched Android APKs with [Morphe patches](https://github.com/MorpheApp/morphe-patches), [morphe-desktop](https://github.com/MorpheApp/morphe-desktop), and [APKEditor](https://github.com/REAndroid/APKEditor). Outputs are signed, per-app versioned, and ready for Obtainium.
