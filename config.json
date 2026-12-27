@@ -126,7 +126,7 @@
       "name": "protonvpn",
       "repo": "hxreborn/morphe-patches",
       "branch": "main",
-      "apkmirror_path": "proton-ag/protonvpn",
+      "apkmirror_path": "proton-technologies-ag/protonvpn-secure-and-free-vpn",
       "display_name": "Proton VPN",
       "patch_options": {
         "GmsCore support": {
