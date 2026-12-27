@@ -118,17 +118,15 @@
       "branch": "main",
       "apkmirror_path": "adobe/lightroom",
       "display_name": "Lightroom",
-      "extra_patches": {
-        "MorpheApp/morphe-patches": [
-          "Disable Play Store updates"
-        ]
-      }
+      "additional_patch_repos": [
+        "MorpheApp/morphe-patches"
+      ]
     },
     "ch.protonvpn.android": {
       "name": "protonvpn",
       "repo": "hxreborn/morphe-patches",
       "branch": "main",
-      "apkmirror_path": "proton-ag/protonvpn-android",
+      "apkmirror_path": "proton-ag/protonvpn",
       "display_name": "Proton VPN",
       "patch_options": {
         "GmsCore support": {
