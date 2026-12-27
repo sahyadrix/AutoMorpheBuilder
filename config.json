@@ -117,10 +117,13 @@
       "repo": "WaggBR/Wagg13Patch_Morphe",
       "branch": "main",
       "apkmirror_path": "adobe/lightroom",
+      "pin_version": "12.0.11",
       "display_name": "Lightroom",
-      "additional_patch_repos": [
-        "MorpheApp/morphe-patches"
-      ]
+      "extra_patches": {
+        "MorpheApp/morphe-patches": [
+          "Disable Play Store updates"
+        ]
+      }
     },
     "ch.protonvpn.android": {
       "name": "protonvpn",
