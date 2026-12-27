@@ -36,22 +36,22 @@
         }
       }
     },
-"app.morphe.google.android.apps.photos": {
-  "source_package": "com.google.android.apps.photos",
-  "name": "gphotos",
-  "repo": "k4z3x0r/kazexor-patches",
-  "branch": "main",
-  "apkmirror_path": "google-inc/photos",
-  "display_name": "Photos",
-  "patch_options": {
-    "Install beside stock Photos (Clone)": {
-      "clonePackageName": "app.morphe.google.android.apps.photos"
+    "app.morphe.google.android.apps.photos": {
+      "source_package": "com.google.android.apps.photos",
+      "name": "gphotos",
+      "repo": "k4z3x0r/kazexor-patches",
+      "branch": "main",
+      "apkmirror_path": "google-inc/photos",
+      "display_name": "Photos",
+      "patch_options": {
+        "Install beside stock Photos (Clone)": {
+          "clonePackageName": "app.morphe.google.android.apps.photos"
+        },
+        "GmsCore / MicroG-RE support": {
+          "microgVariant": "morphe_gms"
+        }
+      }
     },
-    "GmsCore / MicroG-RE support": {
-      "microgVariant": "morphe_gms"
-    }
-  }
-},
     "sbrowserx.com.sec.android.app.sbrowser": {
       "source_package": "com.sec.android.app.sbrowser",
       "name": "sbrowserx",
@@ -85,7 +85,9 @@
         }
       },
       "extra_patches": {
-        "MorpheApp/morphe-patches": ["Disable Play Store updates"]
+        "MorpheApp/morphe-patches": [
+          "Disable Play Store updates"
+        ]
       }
     },
     "com.twitter.android": {
@@ -96,7 +98,7 @@
       "min_sdk": 28,
       "display_name": "X"
     },
-      "eu.duong.imagedatefixer": {
+    "eu.duong.imagedatefixer": {
       "name": "ivdf",
       "repo": "WaggBR/Wagg13Patch_Morphe",
       "branch": "main",
@@ -105,12 +107,14 @@
       "patch_options": {
         "GmsCore support": {
           "microGVersion": "8"
-    }
-  },
+        }
+      },
       "extra_patches": {
-        "MorpheApp/morphe-patches": ["Disable Play Store updates"]
+        "MorpheApp/morphe-patches": [
+          "Disable Play Store updates"
+        ]
       }
-    },
+    }
   },
   "cli": {
     "repo": "MorpheApp/morphe-desktop",
