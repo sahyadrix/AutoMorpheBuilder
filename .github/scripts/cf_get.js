@@ -246,7 +246,7 @@ function effectiveUrl(resp, fallback) {
 }
 
 function htmlInterstitial(headBuf, headers) {
-  let ct = '';
+  let ct;
   try {
     ct = String(headers?.get('content-type') || '').toLowerCase();
   } catch {
