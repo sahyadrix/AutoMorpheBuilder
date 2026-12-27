@@ -127,7 +127,7 @@ const RELEASE_ASSET_API = /^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/rel
 
 // Only explicit 404 is absence. HTTP/auth/rate-limit and transport failures
 // retain bounded retries and an abort deadline including response-body reads.
-function createMetadataResolver({ fetchImpl = fetch, derive = deriveMetadata, retryDelay = 1000, log = console.error } = {}) {
+function createMetadataResolver({ fetchImpl = fetch, derive = deriveMetadata, retryDelay = 10000, log = console.error } = {}) {
   const absent = Symbol('HTTP 404');
   const requests = new Map();
   const results = new Map();
@@ -157,7 +157,8 @@ function createMetadataResolver({ fetchImpl = fetch, derive = deriveMetadata, re
         } catch (error) {
           if (error instanceof SyntaxError) throw new Error('Malformed metadata JSON', { cause: error });
           if (!retryable || attempt === 2) throw error;
-          await new Promise((resolve) => setTimeout(resolve, retryDelay));
+          const jitter = retryDelay > 0 ? Math.floor(Math.random() * 2000) : 0;
+          await new Promise((resolve) => setTimeout(resolve, retryDelay * (2 ** attempt) + jitter));
         }
       }
     })());
