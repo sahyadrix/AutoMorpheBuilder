@@ -117,7 +117,6 @@
       "repo": "WaggBR/Wagg13Patch_Morphe",
       "branch": "main",
       "apkmirror_path": "adobe/lightroom",
-      "pin_version": "12.0.11",
       "display_name": "Lightroom",
       "extra_patches": {
         "MorpheApp/morphe-patches": [
