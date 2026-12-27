@@ -43,9 +43,6 @@ fi
 
 mapfile -t APPS < <(printf '%s\n' "${!APP_APKS[@]}" | sort -u)
 
-PATCHES_SUMMARY="$(
-  printf '%s' "$REPO_VERSIONS" | jq -r 'to_entries | map("- \(.key): \(.value)") | join("\n")'
-)"
 
 FINGERPRINTS="$(node "$(dirname "$0")/../build-fingerprint.js")"
 
@@ -77,21 +74,22 @@ for app_name in "${APPS[@]}"; do
 
   RELEASE_NOTES="$(printf '%s\n\n' \
     "${TITLE}" \
+  APP_PATCH_VER=""
+  if [ -f "${CONFIG_FILE:-config.json}" ]; then
+    APP_ID="$(jq -r --arg name "$app_name" '.patch_repos | to_entries[]? | select(.value.name == $name) | .key' "${CONFIG_FILE:-config.json}" | head -n1)"
+    if [ -n "$APP_ID" ]; then
+      APP_PATCH_VER="$(jq -r --arg id "$APP_ID" '.[$id] // empty' <<<"$REPO_VERSIONS")"
+    fi
+  fi
+
+  RELEASE_NOTES="$(printf '%s\n\n' \
+    "${TITLE}" \
     "**CLI version:** ${CLI_VERSION}" \
     "**Base + patches:** ${version_str}" \
     ${INSTALLS_AS:+"**Installs as:** \`${INSTALLS_AS}\`"} \
-    "" \
-    "**Patch repo versions:**" \
-    "${PATCHES_SUMMARY}" \
+    ${APP_PATCH_VER:+"**Patch version:** \`${APP_PATCH_VER}\`"} \
     ${CHANGELOG:+"$CHANGELOG"} \
-    "## Obtainium Setup" \
-    "Add source: GitHub" \
-    "" \
-    "- **Release title filter:** \`^${app_name}[ -]v[0-9]\`" \
   )"
-
-  digest="$(jq -r --arg name "$app_name" '.[$name] // empty' <<<"$FINGERPRINTS")"
-  [ -n "$digest" ] || { log_error "No fingerprint for $app_name"; exit 1; }
   RELEASE_NOTES+=$'\n'"<!-- build-input:${digest} -->"
 
   if gh release view "$TAG" >/dev/null 2>&1; then
