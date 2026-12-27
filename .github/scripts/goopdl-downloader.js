@@ -83,7 +83,7 @@ async function downloadAndValidate({ packageId, version, arch, expected, exec, o
         err?.code != null ? `code=${err.code}` : null,
         safe || null,
       ].filter(Boolean).join(' ');
-      throw new Error(`Google Play download unavailable or timed out (${detail || 'unknown error'})`);
+      throw new Error(`Google Play download unavailable or timed out (${detail || 'unknown error'})`, { cause: err });
     }
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     if (!Array.isArray(manifest.files) || !manifest.files.length) throw new Error('Empty Google Play delivery manifest');
