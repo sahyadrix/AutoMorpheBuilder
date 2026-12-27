@@ -8,6 +8,7 @@
       "name": "youtube",
       "repo": "MorpheApp/morphe-patches",
       "branch": "main",
+      "apk_version_mode": "experimental",
       "apkmirror_path": "google-inc/youtube",
       "display_name": "YouTube"
     },
@@ -15,6 +16,7 @@
       "name": "ytmusic",
       "repo": "MorpheApp/morphe-patches",
       "branch": "main",
+      "apk_version_mode": "experimental",
       "apkmirror_path": "google-inc/youtube-music",
       "display_name": "YouTube Music"
     },
@@ -96,7 +98,7 @@
       "display_name": "X"
     },
     "eu.duong.imagedatefixer": {
-      "name": "ivdf",
+      "name": "image-date-fixer"",
       "repo": "WaggBR/Wagg13Patch_Morphe",
       "branch": "main",
       "apkmirror_path": "jd-android-apps/image-video-date-fixer",
@@ -112,6 +114,32 @@
         ]
       }
     }
+    "com.adobe.lrmobile": {
+      "name": "lightroom",
+      "repo": "WaggBR/Wagg13Patch_Morphe",
+      "branch": "main",
+      "apkmirror_path": "adobe/lightroom",
+      "display_name": "Lightroom"
+    },
+    "ch.protonvpn.android": {
+      "name": "protonvpn",
+      "repo": "hxreborn/morphe-patches",
+      "branch": "main",
+      "apkmirror_path": "proton-ag/protonvpn-android",
+      "display_name": "Proton VPN"
+    },
+    "com.androxus.touchthenotch": {
+      "name": "action-notch",
+      "repo": "rimixyz/morphe-patches",
+      "branch": "main",
+      "pin_version": "1.7.3",
+      "display_name": "Action Notch"
+    },
+     "extra_patches": {
+        "MorpheApp/morphe-patches": [
+          "Disable Play Store updates"
+        ]
+      }
   },
   "cli": {
     "repo": "MorpheApp/morphe-desktop",
