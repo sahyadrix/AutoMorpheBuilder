@@ -49,6 +49,9 @@ function jarToPlaywrightCookies(session, targetUrl) {
 }
 
 async function syncCookiesToContext(context, session, targetUrl) {
+  if (!context || typeof context.addCookies !== 'function') {
+    return;
+  }
   const pwCookies = jarToPlaywrightCookies(session, targetUrl);
   if (pwCookies.length > 0) {
     await context.addCookies(pwCookies);
