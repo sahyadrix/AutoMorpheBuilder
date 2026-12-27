@@ -71,16 +71,6 @@ for app_name in "${APPS[@]}"; do
   if [ -s "${first_apk%.apk}.changelog.md" ]; then
     CHANGELOG="$(<"${first_apk%.apk}.changelog.md")"
   fi
-
-    RELEASE_NOTES="$(printf '%s\n\n' \
-    "**CLI version:** ${CLI_VERSION}" \
-    "**Base + patches:** ${version_str}" \
-    ${INSTALLS_AS:+"**Installs as:** \`${INSTALLS_AS}\`"} \
-    ${CHANGELOG:+"$CHANGELOG"} \
-  )"
-  RELEASE_NOTES+=$'\n'"<!-- build-input:${digest} -->"
-
-  if gh release view "$TAG" >/dev/null 2>&1; then
     log "Release $TAG exists; replacing assets."
     gh release edit "$TAG" --notes "Build replacement in progress; provenance will be restored after all uploads succeed."
     for apk in "${apk_files[@]}"; do
