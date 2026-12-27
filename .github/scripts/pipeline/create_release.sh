@@ -87,7 +87,6 @@ for app_name in "${APPS[@]}"; do
     "**CLI version:** ${CLI_VERSION}" \
     "**Base + patches:** ${version_str}" \
     ${INSTALLS_AS:+"**Installs as:** \`${INSTALLS_AS}\`"} \
-    ${APP_PATCH_VER:+"**Patch version:** \`${APP_PATCH_VER}\`"} \
     ${CHANGELOG:+"$CHANGELOG"} \
   )"
   RELEASE_NOTES+=$'\n'"<!-- build-input:${digest} -->"
