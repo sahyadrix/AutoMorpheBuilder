@@ -519,7 +519,7 @@ jobs:
           fi
 
           if [ -z "$SHA256" ]; then
-            echo "::warning::Could not extract SHA-256 for $PKG_ID (from $APK): ${CERT_OUT:-$KT_OUT}"
+            echo "::warning::Could not extract SHA-256 for $PKG_ID (from $APK). apksigner: $CERT_OUT | keytool: $KT_OUT"
             exit 0
           fi
 
