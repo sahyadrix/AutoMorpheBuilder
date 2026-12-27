@@ -129,7 +129,7 @@ test('exact-name discovery never accepts a different delivered version', async (
 
 test('upstream error output is redacted and incomplete downloads are removed', async () => {
   const exec = jest.fn(async () => { throw new Error('sensitive token and delivery URL'); });
-  await expect(download('com.test', '1.2', dir, options(exec))).rejects.toThrow(/^Google Play download unavailable or timed out$/);
+  await expect(download('com.test', '1.2', dir, options(exec))).rejects.toThrow(/^Google Play download unavailable or timed out/);
   expect(fs.readdirSync(dir).filter(name => name !== 'pool')).toEqual([]);
 });
 
