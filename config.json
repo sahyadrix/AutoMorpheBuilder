@@ -96,7 +96,7 @@
       "display_name": "X"
     },
     "eu.duong.imagedatefixer": {
-      "name": "image-date-fixer"",
+      "name": "image-date-fixer",
       "repo": "WaggBR/Wagg13Patch_Morphe",
       "branch": "main",
       "apkmirror_path": "jd-android-apps/image-video-date-fixer",
@@ -111,13 +111,13 @@
           "Disable Play Store updates"
         ]
       }
-    }
+    },
     "com.adobe.lrmobile": {
       "name": "lightroom",
       "repo": "WaggBR/Wagg13Patch_Morphe",
       "branch": "main",
       "apkmirror_path": "adobe/lightroom",
-      "display_name": "Lightroom"
+      "display_name": "Lightroom",
       "extra_patches": {
         "MorpheApp/morphe-patches": [
           "Disable Play Store updates"
@@ -129,7 +129,7 @@
       "repo": "hxreborn/morphe-patches",
       "branch": "main",
       "apkmirror_path": "proton-ag/protonvpn-android",
-      "display_name": "Proton VPN"
+      "display_name": "Proton VPN",
       "patch_options": {
         "GmsCore support": {
           "microGVersion": "8"
