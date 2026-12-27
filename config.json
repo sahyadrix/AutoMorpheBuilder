@@ -72,19 +72,6 @@
         }
       }
     },
-    "com.facebook.katana": {
-      "name": "facebook",
-      "repo": "SysAdminDoc/Hushfacebook",
-      "branch": "main",
-      "apkmirror_path": "facebook-2/facebook",
-      "min_sdk": 30,
-      "display_name": "Facebook",
-      "patch_options": {
-        "GmsCore support": {
-          "gmsCoreVendorGroupId": "app.morphe"
-        }
-      }
-    },
     "com.facebook.orca": {
       "name": "messenger",
       "repo": "SysAdminDoc/HushMessenger",
@@ -111,11 +98,11 @@
     }
   },
   "eu.duong.imagedatefixer": {
-      "name": "i&vdf",
+      "name": "ivdf",
       "repo": "WaggBR/Wagg13Patch_Morphe",
       "branch": "main",
       "apkmirror_path": "jd-android-apps/image-video-date-fixer",
-      "display_name": "Image & Video Date Fixer"
+      "display_name": "Image & Video Date Fixer",
       "patch_options": {
         "GmsCore support": {
           "microGVersion": "8"
