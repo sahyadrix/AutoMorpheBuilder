@@ -504,6 +504,7 @@ jobs:
           SUBJECT=""
           CERT_OUT=""
           KT_OUT=""
+          KT_RAW_OUT=""
 
           if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
             CERT_OUT=$("$APKSIGNER" verify --print-certs "$APK" 2>&1 || true)
@@ -511,15 +512,25 @@ jobs:
             SUBJECT=$(printf '%s\n' "$CERT_OUT" | sed -n 's/.*certificate DN: \(.*\)/\1/p' | head -n1)
           fi
 
-          # Fallback for APKEditor-merged split bundles where v2/v3 integrity verification fails
+          # Fallback 1: keytool -jarfile (works on single APKs if apksigner is unavailable)
           if [ -z "$SHA256" ] && command -v keytool >/dev/null 2>&1; then
             KT_OUT=$(keytool -printcert -jarfile "$APK" 2>&1 || true)
             SHA256=$(printf '%s\n' "$KT_OUT" | sed -n 's/.*SHA256:[[:space:]]*\([0-9a-fA-F:]*\).*/\1/p' | head -n1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
             SUBJECT=$(printf '%s\n' "$KT_OUT" | sed -n 's/.*Owner:[[:space:]]*\(.*\)/\1/p' | head -n1)
           fi
 
+          # Fallback 2: unzip raw cert from META-INF/ (skips integrity checks on APKEditor-merged split bundles)
+          if [ -z "$SHA256" ] && command -v unzip >/dev/null 2>&1 && command -v keytool >/dev/null 2>&1; then
+            CERT_ENTRY=$(unzip -Z1 "$APK" 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' 2>/dev/null | head -n1 || true)
+            if [ -n "$CERT_ENTRY" ]; then
+              KT_RAW_OUT=$(unzip -p "$APK" "$CERT_ENTRY" | keytool -printcert 2>&1 || true)
+              SHA256=$(printf '%s\n' "$KT_RAW_OUT" | sed -n 's/.*SHA256:[[:space:]]*\([0-9a-fA-F:]*\).*/\1/p' | head -n1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+              SUBJECT=$(printf '%s\n' "$KT_RAW_OUT" | sed -n 's/.*Owner:[[:space:]]*\(.*\)/\1/p' | head -n1)
+            fi
+          fi
+
           if [ -z "$SHA256" ]; then
-            echo "::warning::Could not extract SHA-256 for $PKG_ID (from $APK). apksigner: $CERT_OUT | keytool: $KT_OUT"
+            echo "::warning::Could not extract SHA-256 for $PKG_ID (from $APK). apksigner: $CERT_OUT | keytool: $KT_OUT | raw: $KT_RAW_OUT"
             exit 0
           fi
 
