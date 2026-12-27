@@ -193,7 +193,7 @@ jobs:
       - name: Wait for CF solver
         if: steps.filter.outputs.should-build == 'true' && vars.PRE_DOWNLOAD != 'off'
         run: |
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl -sf http://localhost:8000/browsers >/dev/null 2>&1; then
               echo "CF solver is ready"
               exit 0
@@ -201,6 +201,7 @@ jobs:
             sleep 2
           done
           echo "::warning::CF solver did not respond on localhost:8000 in time"
+
       - name: Pre-download APKs (parallel)
         id: download-apks
         if: steps.filter.outputs.should-build == 'true' && vars.PRE_DOWNLOAD != 'off'
@@ -418,7 +419,7 @@ jobs:
 
       - name: Wait for CF solver
         run: |
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl -sf http://localhost:8000/browsers >/dev/null 2>&1; then
               echo "CF solver is ready"
               exit 0
@@ -426,6 +427,7 @@ jobs:
             sleep 2
           done
           echo "::warning::CF solver did not respond on localhost:8000 in time"
+
       - name: Download supported APK for ${{ matrix.appId }}
         id: getapk
         env:
