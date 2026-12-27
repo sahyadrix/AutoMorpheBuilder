@@ -96,6 +96,9 @@
         "GmsCore support": {
           "gmsCoreVendorGroupId": "app.morphe"
         }
+      },
+      "extra_patches": {
+        "MorpheApp/morphe-patches": ["Disable Play Store updates"]
       }
     },
     "com.twitter.android": {
@@ -107,6 +110,22 @@
       "display_name": "X"
     }
   },
+  "eu.duong.imagedatefixer": {
+      "name": "i&vdf",
+      "repo": "WaggBR/Wagg13Patch_Morphe",
+      "branch": "main",
+      "apkmirror_path": "jd-android-apps/image-video-date-fixer",
+      "min_sdk": 28,
+      "display_name": "Image & Video Date Fixer"
+      "patch_options": {
+        "GmsCore support": {
+          "microGVersion": "8"
+    }
+  },
+      "extra_patches": {
+        "MorpheApp/morphe-patches": ["Disable Play Store updates"]
+      }
+    },
   "cli": {
     "repo": "MorpheApp/morphe-desktop",
     "branch": "main"
