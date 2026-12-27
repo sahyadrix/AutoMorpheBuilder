@@ -72,18 +72,7 @@ for app_name in "${APPS[@]}"; do
     CHANGELOG="$(<"${first_apk%.apk}.changelog.md")"
   fi
 
-  RELEASE_NOTES="$(printf '%s\n\n' \
-    "${TITLE}" \
-  APP_PATCH_VER=""
-  if [ -f "${CONFIG_FILE:-config.json}" ]; then
-    APP_ID="$(jq -r --arg name "$app_name" '.patch_repos | to_entries[]? | select(.value.name == $name) | .key' "${CONFIG_FILE:-config.json}" | head -n1)"
-    if [ -n "$APP_ID" ]; then
-      APP_PATCH_VER="$(jq -r --arg id "$APP_ID" '.[$id] // empty' <<<"$REPO_VERSIONS")"
-    fi
-  fi
-
-  RELEASE_NOTES="$(printf '%s\n\n' \
-    "${TITLE}" \
+    RELEASE_NOTES="$(printf '%s\n\n' \
     "**CLI version:** ${CLI_VERSION}" \
     "**Base + patches:** ${version_str}" \
     ${INSTALLS_AS:+"**Installs as:** \`${INSTALLS_AS}\`"} \
