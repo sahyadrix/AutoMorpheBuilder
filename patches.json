@@ -393,7 +393,7 @@
       "Hide Google One, storage & print store promos": true,
       "Hide Memories nags & top stories carousel": true,
       "Immich and WebDAV Configuration Preview": true,
-      "Install beside stock Photos (Clone)": false,
+      "Install beside stock Photos (Clone)": true,
       "Lift 200 MiB media cap to 10 GiB (4K)": true,
       "Live EXIF & camera info viewer HUD": true,
       "Local face clustering & private album filters": true,
