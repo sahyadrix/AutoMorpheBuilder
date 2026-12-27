@@ -749,6 +749,8 @@ jobs:
             git -c user.name='GitHub Actions' -c user.email='actions@github.com' \
               commit -m 'chore: auto-pin new app signers (TOFU)' -- "$SIGNERS_FILE"
             gh auth setup-git --hostname github.com
+            # Pull and rebase onto latest remote commits so concurrent pushes don't reject this push
+            git pull --rebase --autostash origin "$GITHUB_REF_NAME"
             git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
           fi
 
