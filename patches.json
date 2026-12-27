@@ -258,7 +258,7 @@
       "Customize navigation bar": true,
       "Customize post layout": true,
       "Default video quality": true,
-      "Disable Play Store updates": false,
+      "Disable Play Store updates": true,
       "Disable bottom bar auto-hide": true,
       "Disable home feed auto-refresh": true,
       "Disable modern home": true,
