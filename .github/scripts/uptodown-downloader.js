@@ -3,7 +3,6 @@
 const htmlParser = require('../../src/download/html');
 const { loadConfig } = require('../../src/download/config');
 const {
-  HttpSession,
   isChallenge,
   fetchFromSolverHtml,
   getImpersonateTargets,
