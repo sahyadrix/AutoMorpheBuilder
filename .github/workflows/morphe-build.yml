@@ -1,7 +1,9 @@
 name: Build Morphe-patched apps
+# Show a clearer run title in the GitHub Actions UI when building a subset of apps
 run-name: ${{ inputs.apps && format('Build only {0}', inputs.apps) || 'Build Morphe-patched apps' }}
 
 on:
+  # Manual trigger from the Actions tab (supports forcing rebuilds or targeting specific apps)
   workflow_dispatch:
     inputs:
       force:
@@ -12,6 +14,7 @@ on:
         description: "Build only these apps (names or package ids, comma-separated). Empty = all"
         type: string
         default: ""
+  # Automated run every 6 hours at :15 past the hour
   schedule:
   - cron: "15 */6 * * *"
 
@@ -32,10 +35,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # ---------------------------------------------------------------------------
+  # Job 1: check-versions
+  # Resolves latest Morphe CLI & patch versions, checks patch compatibility,
+  # filters out apps whose releases are already up-to-date, and optionally
+  # pre-downloads APKs in parallel before the build matrix starts.
+  # ---------------------------------------------------------------------------
   check-versions:
     if: github.event_name != 'schedule' || vars.DAILY_BUILDS != 'paused'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Sidecar container used to bypass Cloudflare challenges on APKMirror/Uptodown
     services:
       cf-solver:
         image: ghcr.io/sarperavci/cloudflarebypassforscraping:latest
@@ -75,9 +85,11 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
+      # Ensures config.json matches the expected schema before hitting any external APIs
       - name: Validate configuration
         run: npm run validate:config
 
+      # Fetches the latest Morphe desktop CLI and configured patch repo release tags
       - name: Resolve latest Morphe + CLI versions
         id: check
         env:
@@ -90,6 +102,7 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      # Quick pre-check verifying each configured app has compatible patches available
       - name: Preflight per-app patch availability
         id: preflight
         env:
@@ -116,6 +129,7 @@ jobs:
           TOOLS_DIR: ${{ env.TOOLS_DIR }}
         run: node .github/scripts/preflight-apps.js
 
+      # Dry-run compatibility check; apps that fail are reported via report-compat-failures
       - name: Compat probe (per-app runtime check)
         id: compat
         env:
@@ -126,6 +140,7 @@ jobs:
           TOOLS_DIR: ${{ env.TOOLS_DIR }}
         run: node .github/scripts/compat-probe.js
 
+      # Builds the final JSON matrix of apps that actually need rebuilding
       - name: Filter matrix by existing releases
         id: filter
         env:
@@ -136,6 +151,7 @@ jobs:
           ONLY_APPS: ${{ github.event_name == 'workflow_dispatch' && inputs.apps || '' }}
         run: bash .github/scripts/pipeline/check_existing_releases.sh
 
+      # Playwright Chromium is cached & installed only if at least one app needs building
       - name: Cache Playwright browsers
         if: steps.filter.outputs.should-build == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -159,6 +175,7 @@ jobs:
           path: /usr/local/bin/apkeep
           key: apkeep-${{ runner.os }}-${{ hashFiles('.github/scripts/pipeline/install_apkeep.sh') }}
 
+      # Optional Google Play downloader (enabled on self-hosted runners or when GOOPDL_ON_GITHUB_RUNNERS=on)
       - name: Install optional Google Play downloader
         if: steps.filter.outputs.should-build == 'true' && (runner.environment != 'github-hosted' || vars.GOOPDL_ON_GITHUB_RUNNERS == 'on')
         run: bash .github/scripts/pipeline/install_goopdl.sh
@@ -167,6 +184,7 @@ jobs:
         if: steps.filter.outputs.should-build == 'true'
         run: bash .github/scripts/pipeline/install_apkeep.sh
 
+      # Share the compiled apkeep binary with downstream build matrix jobs
       - name: Upload apkeep for build jobs
         if: steps.filter.outputs.should-build == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
@@ -175,6 +193,7 @@ jobs:
           path: /usr/local/bin/apkeep
           retention-days: 1
 
+      # Installs Android build-tools (aapt / apksigner) for APK version & signature checks
       - name: Install aapt for APK version validation
         id: aapt
         if: steps.filter.outputs.should-build == 'true'
@@ -202,6 +221,7 @@ jobs:
           done
           echo "::warning::CF solver did not respond on localhost:8000 in time"
 
+      # Pre-fetches APKs in parallel so matrix jobs can start patching right away
       - name: Pre-download APKs (parallel)
         id: download-apks
         if: steps.filter.outputs.should-build == 'true' && vars.PRE_DOWNLOAD != 'off'
@@ -231,6 +251,10 @@ jobs:
           retention-days: 1
           if-no-files-found: ignore
 
+  # ---------------------------------------------------------------------------
+  # Job 2: report-compat-failures
+  # Fails the overall run visibly if any app was dropped by the compat probe.
+  # ---------------------------------------------------------------------------
   report-compat-failures:
     needs: check-versions
     if: needs.check-versions.outputs.compat-failed != '' && needs.check-versions.outputs.compat-failed != '[]'
@@ -245,6 +269,12 @@ jobs:
           echo "::error::Dropped by the compat probe, not built: ${DROPPED}. See the probe's step summary."
           exit 1
 
+  # ---------------------------------------------------------------------------
+  # Job 3: build
+  # Matrix job (up to 4 apps in parallel). Downloads/restores each app's APK,
+  # captures unpinned signer fingerprints (TOFU), patches with morphe-desktop,
+  # retries on a fresh download if a cached APK fails, and uploads artifacts.
+  # ---------------------------------------------------------------------------
   build:
     needs: check-versions
     if: needs.check-versions.outputs.should-build == 'true'
@@ -397,6 +427,7 @@ jobs:
           path: ~/.cache/auto-morphe-builder/urls
           key: apk-urls-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
+      # Checks if a pre-downloaded or cached APK already satisfies the target version
       - name: Check local download inputs
         id: local-apk
         env:
@@ -404,6 +435,7 @@ jobs:
           APP_ID: ${{ matrix.appId }}
         run: node .github/scripts/local-download-input.js
 
+      # Playwright is only restored/installed when no local/cached APK is available
       - name: Cache fallback browsers
         if: steps.local-apk.outputs.present != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -428,6 +460,7 @@ jobs:
           done
           echo "::warning::CF solver did not respond on localhost:8000 in time"
 
+      # Uses cached/preloaded APK if present; otherwise runs unified-downloader fallback chain
       - name: Download supported APK for ${{ matrix.appId }}
         id: getapk
         env:
@@ -445,6 +478,8 @@ jobs:
           RUNNER_TEMP: ${{ runner.temp }}
         run: node "$GITHUB_WORKSPACE/.github/scripts/download-supported-apk.js"
 
+      # Trust-On-First-Use (TOFU): if this app's package has no pinned SHA-256 yet in
+      # apk-signers.json, extract it and upload a snippet for create-release to commit.
       - name: Capture missing signer (TOFU)
         if: steps.getapk.outcome == 'success'
         env:
@@ -455,6 +490,7 @@ jobs:
           ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION }}
         run: |
           SIGNERS_FILE=".github/scripts/apk-signers.json"
+          # Resolve virtual build IDs (e.g. sbrowserx) to their real Android source_package
           PKG_ID=$(jq -r --arg id "$APP_ID" '.patch_repos[$id].source_package // $id' config.json)
 
           if jq -e --arg pkg "$PKG_ID" 'has($pkg)' "$SIGNERS_FILE" >/dev/null 2>&1; then
@@ -462,17 +498,28 @@ jobs:
             exit 0
           fi
 
+          # Prefer apksigner on PATH, then fall back to searching build-tools/
           APKSIGNER=$(command -v apksigner || find "$ANDROID_HOME/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n1 || true)
-          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
-            echo "::warning::apksigner not found in PATH or $ANDROID_HOME/build-tools"
-            exit 0
+          SHA256=""
+          SUBJECT=""
+          CERT_OUT=""
+          KT_OUT=""
+
+          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+            CERT_OUT=$("$APKSIGNER" verify --print-certs "$APK" 2>&1 || true)
+            SHA256=$(printf '%s\n' "$CERT_OUT" | sed -n 's/.*SHA-256 digest: \([0-9a-fA-F]*\).*/\1/p' | head -n1 | tr '[:upper:]' '[:lower:]')
+            SUBJECT=$(printf '%s\n' "$CERT_OUT" | sed -n 's/.*certificate DN: \(.*\)/\1/p' | head -n1)
           fi
-          CERT_OUT=$("$APKSIGNER" verify --print-certs "$APK" 2>&1 || true)
-          SHA256=$(printf '%s\n' "$CERT_OUT" | sed -n 's/.*SHA-256 digest: \([0-9a-fA-F]*\).*/\1/p' | head -n1 | tr '[:upper:]' '[:lower:]')
-          SUBJECT=$(printf '%s\n' "$CERT_OUT" | sed -n 's/.*certificate DN: \(.*\)/\1/p' | head -n1)
+
+          # Fallback for APKEditor-merged split bundles where v2/v3 integrity verification fails
+          if [ -z "$SHA256" ] && command -v keytool >/dev/null 2>&1; then
+            KT_OUT=$(keytool -printcert -jarfile "$APK" 2>&1 || true)
+            SHA256=$(printf '%s\n' "$KT_OUT" | sed -n 's/.*SHA256:[[:space:]]*\([0-9a-fA-F:]*\).*/\1/p' | head -n1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+            SUBJECT=$(printf '%s\n' "$KT_OUT" | sed -n 's/.*Owner:[[:space:]]*\(.*\)/\1/p' | head -n1)
+          fi
 
           if [ -z "$SHA256" ]; then
-            echo "::warning::Could not extract SHA-256 for $PKG_ID (from $APK): $CERT_OUT"
+            echo "::warning::Could not extract SHA-256 for $PKG_ID (from $APK): ${CERT_OUT:-$KT_OUT}"
             exit 0
           fi
 
@@ -494,6 +541,7 @@ jobs:
           path: out-signers/*.json
           retention-days: 1
 
+      # Runs morphe-desktop to apply patches; continue-on-error allows retry step below on cache failure
       - name: Patch ${{ matrix.name }} with morphe-desktop
         id: patch
         continue-on-error: true
@@ -515,6 +563,7 @@ jobs:
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
         run: bash .github/scripts/pipeline/patch_apk.sh
 
+      # Only runs if patching failed on a cached APK: re-downloads a fresh copy and retries patching
       - name: Retry ${{ matrix.name }} on a fresh original
         if: steps.patch.outcome == 'failure' && steps.getapk.outputs.source == 'cache'
         id: retry
@@ -541,6 +590,7 @@ jobs:
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
         run: bash .github/scripts/pipeline/retry_fresh_original.sh
 
+      # Saves newly downloaded/refreshed APKs to GitHub Actions cache for future runs
       - name: Save APK cache for ${{ matrix.appId }}
         if: ${{ !cancelled() && (steps.getapk.outputs.source == 'download' || steps.getapk.outputs.source == 'preloaded' || steps.retry.outputs.fresh == 'true') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -577,6 +627,12 @@ jobs:
           retention-days: 3
           compression-level: 0
 
+  # ---------------------------------------------------------------------------
+  # Job 4: create-release
+  # Signs patched APKs with the repository keystore, publishes GitHub Releases,
+  # prunes old releases, commits any new TOFU signers back to main, cleans up
+  # temporary artifacts, and refreshes Obtainium links in README.md on forks.
+  # ---------------------------------------------------------------------------
   create-release:
     needs: [check-versions, build]
     concurrency:
@@ -668,6 +724,7 @@ jobs:
           merge-multiple: true
         continue-on-error: true
 
+      # Merges newly captured TOFU signers into apk-signers.json without overwriting existing entries
       - name: Auto-pin new app signers (TOFU)
         if: ${{ !cancelled() && hashFiles('new-signers/*.json') != '' }}
         env:
@@ -716,6 +773,10 @@ jobs:
           gh auth setup-git --hostname github.com
           git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
 
+  # ---------------------------------------------------------------------------
+  # Job 5: notify-telegram
+  # Sends a summary digest to Telegram when apps are built or any job fails.
+  # ---------------------------------------------------------------------------
   notify-telegram:
     needs: [check-versions, report-compat-failures, build, create-release]
     if: |
