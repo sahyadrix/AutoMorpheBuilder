@@ -96,7 +96,7 @@ async function navigateApkmirror(page, url) {
         await page.waitForTimeout(attempt ? 8000 : 1500);
 
         let title = await page.title();
-        let status = latest?.status() || 0;
+        const status = latest?.status() || 0;
         let headers = null;
         try {
           const allHeaders = await latest?.allHeaders?.();
