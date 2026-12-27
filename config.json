@@ -153,11 +153,6 @@
       "branch": "main",
       "apkmirror_path": "bytedance-pte-ltd/capcut-video-editor",
       "display_name": "CapCut",
-      "extra_patches": {
-        "MorpheApp/morphe-patches": [
-          "Disable Play Store updates"
-        ]
-      }
     }
   },
   "cli": {
