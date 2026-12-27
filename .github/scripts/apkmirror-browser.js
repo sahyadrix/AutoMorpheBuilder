@@ -71,7 +71,7 @@ async function navigateApkmirror(page, url) {
   }
 
   const cookieFile = getCookieFilePath();
-  const context = page.context();
+  const context = typeof page.context === 'function' ? page.context() : null;
 
   return withApkmirrorPacing(async (gate) => {
     const defaultUa = getImpersonateTargets()[0]?.userAgent || '';
