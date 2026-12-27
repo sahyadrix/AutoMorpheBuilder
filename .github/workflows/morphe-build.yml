@@ -36,6 +36,13 @@ jobs:
     if: github.event_name != 'schedule' || vars.DAILY_BUILDS != 'paused'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      cf-solver:
+        image: ghcr.io/sarperavci/cloudflarebypassforscraping:latest
+        ports:
+          - 8000:8000
+        options: >-
+          --shm-size=1g
     permissions:
       contents: read
       actions: read
@@ -183,6 +190,17 @@ jobs:
           key: apk-urls-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: apk-urls-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
 
+      - name: Wait for CF solver
+        if: steps.filter.outputs.should-build == 'true' && vars.PRE_DOWNLOAD != 'off'
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8000/browsers >/dev/null 2>&1; then
+              echo "CF solver is ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::warning::CF solver did not respond on localhost:8000 in time"
       - name: Pre-download APKs (parallel)
         id: download-apks
         if: steps.filter.outputs.should-build == 'true' && vars.PRE_DOWNLOAD != 'off'
@@ -231,6 +249,13 @@ jobs:
     if: needs.check-versions.outputs.should-build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    services:
+      cf-solver:
+        image: ghcr.io/sarperavci/cloudflarebypassforscraping:latest
+        ports:
+          - 8000:8000
+        options: >-
+          --shm-size=1g
     permissions:
       contents: read
 
@@ -391,6 +416,16 @@ jobs:
           PLAYWRIGHT_CHROMIUM_DOWNLOAD_HOST: https://storage.googleapis.com/chrome-for-testing-public
         run: bash .github/scripts/pipeline/install_playwright.sh
 
+      - name: Wait for CF solver
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8000/browsers >/dev/null 2>&1; then
+              echo "CF solver is ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::warning::CF solver did not respond on localhost:8000 in time"
       - name: Download supported APK for ${{ matrix.appId }}
         id: getapk
         env:
