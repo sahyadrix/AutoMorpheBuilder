@@ -19,7 +19,7 @@ async function withApkmirrorPacing(fn, options = {}) {
     `amb-apkmirror-${createHash('sha256').update(process.cwd()).digest('hex').slice(0, 16)}`);
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   // flock owns the descriptor; EOF on stdin also releases it if Node exits.
-  const lock = spawn('flock', ['-w', '45', path.join(dir, 'lock'), 'sh', '-c', 'printf ready; cat >/dev/null'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const lock = spawn('flock', ['-w', '180', path.join(dir, 'lock'), 'sh', '-c', 'printf ready; cat >/dev/null'], { stdio: ['pipe', 'pipe', 'pipe'] });
   const exited = new Promise(resolve => lock.once('exit', resolve));
   lock.stdin.on('error', () => {});
   try {
