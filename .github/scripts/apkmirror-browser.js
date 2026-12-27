@@ -130,21 +130,21 @@ let title = await page.title();
         }
 
         if (blocked && isChallenge(status, title, headers)) {
-          // 1. Try solving Cloudflare challenge via cf_get.js (/cookies)
-          const { solved, userAgent } = await solveChallenge(target.href, session);
-          if (solved) {
-            saveCookies(session, cookieFile, userAgent);
-            await syncCookiesToContext(context, session, target.href);
-            if (attempt === 0) {
+          if (attempt === 0) {
+            // Attempt 0: try solving Cloudflare challenge via cf_get.js (/cookies)
+            const { solved, userAgent } = await solveChallenge(target.href, session);
+            if (solved) {
+              saveCookies(session, cookieFile, userAgent);
+              await syncCookiesToContext(context, session, target.href);
               continue;
             }
-          }
-
-          // 2. Fallback: fetch rendered HTML directly via cf_get.js (/html)
-          const { html: solverHtml } = await fetchFromSolverHtml(target.href);
-          if (solverHtml) {
-            await page.setContent(solverHtml, { waitUntil: 'domcontentloaded' });
-            return;
+          } else {
+            // Attempt 1: fallback to rendered HTML directly via cf_get.js (/html)
+            const { html: solverHtml } = await fetchFromSolverHtml(target.href);
+            if (solverHtml) {
+              await page.setContent(solverHtml, { waitUntil: 'domcontentloaded' });
+              return;
+            }
           }
         }
 
