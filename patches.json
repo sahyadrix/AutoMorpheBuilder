@@ -352,7 +352,7 @@
       "Change installer source": false,
       "Override certificate pinning": false,
       "Spoof signature": false,
-      "Disable Play Store updates": true,
+      "Disable Play Store updates": true
     }
   },
   "hxreborn/morphe-patches": {
