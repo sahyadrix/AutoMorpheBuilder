@@ -76,7 +76,6 @@
       "repo": "SysAdminDoc/HushMessenger",
       "branch": "main",
       "apkmirror_path": "facebook-2/messenger",
-      "min_sdk": 28,
       "display_name": "Messenger",
       "patch_options": {
         "GmsCore support": {
@@ -94,7 +93,6 @@
       "repo": "crimera/piko",
       "branch": "main",
       "apkmirror_path": "x-corp/twitter",
-      "min_sdk": 28,
       "display_name": "X"
     },
     "eu.duong.imagedatefixer": {
@@ -120,6 +118,11 @@
       "branch": "main",
       "apkmirror_path": "adobe/lightroom",
       "display_name": "Lightroom"
+      "extra_patches": {
+        "MorpheApp/morphe-patches": [
+          "Disable Play Store updates"
+        ]
+      }
     },
     "ch.protonvpn.android": {
       "name": "protonvpn",
@@ -127,19 +130,23 @@
       "branch": "main",
       "apkmirror_path": "proton-ag/protonvpn-android",
       "display_name": "Proton VPN"
+      "patch_options": {
+        "GmsCore support": {
+          "microGVersion": "8"
+        }
+      }
     },
     "com.androxus.touchthenotch": {
       "name": "action-notch",
       "repo": "rimixyz/morphe-patches",
       "branch": "main",
-      "pin_version": "1.7.3",
-      "display_name": "Action Notch"
-    },
-     "extra_patches": {
+      "display_name": "Action Notch",
+      "extra_patches": {
         "MorpheApp/morphe-patches": [
           "Disable Play Store updates"
         ]
       }
+    }
   },
   "cli": {
     "repo": "MorpheApp/morphe-desktop",
