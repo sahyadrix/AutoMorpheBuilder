@@ -1247,14 +1247,33 @@ async function downloadViaPlaywright(apkmirrorPath, version, outputDir) {
     // Click the link inside the browser session so cookies are preserved for the download.
     // `force: true` because InMobi's overlay sometimes leaves a residual hit-target
     // even after we clicked AGREE.
-    const downloadPromise = page.waitForEvent('download', { timeout: TIMEOUTS.playwrightDownload });
-    await page.click('#download-link', { force: true });
-    const dl = await downloadPromise;
+// Click the link inside the browser session so cookies are preserved for the download.
+    // `force: true` because InMobi's overlay sometimes leaves a residual hit-target
+    // even after we clicked AGREE. If the browser download event stalls (common when
+    // Page 3 was rendered via solver /html), fall back to curl using the saved cookies.
+    const fallbackFilename = `${apkmirrorPath.split('/').pop()}_${version}.apk`;
+    let suggestedFilename = fallbackFilename;
+    let destPath = path.join(outputDir, suggestedFilename);
+    try {
+      const downloadPromise = page.waitForEvent('download', { timeout: 30_000 });
+      await page.click('#download-link', { force: true });
+      const dl = await downloadPromise;
 
-    const suggestedFilename = dl.suggestedFilename() || `${apkmirrorPath.split('/').pop()}_${version}.apk`;
-    const destPath = path.join(outputDir, suggestedFilename);
-    console.error(`[apkmirror-pw] Saving download to: ${destPath}`);
-    await dl.saveAs(destPath);
+      suggestedFilename = dl.suggestedFilename() || fallbackFilename;
+      destPath = path.join(outputDir, suggestedFilename);
+      console.error(`[apkmirror-pw] Saving download to: ${destPath}`);
+      await dl.saveAs(destPath);
+    } catch (pwDownloadErr) {
+      console.error(`[apkmirror-pw] Browser download event failed (${pwDownloadErr.message}); trying curl with cookies...`);
+      const cookieFile = process.env.APKMIRROR_COOKIE_FILE
+        || path.join(process.env.APKMIRROR_PACING_DIR || process.env.RUNNER_TEMP || require('node:os').tmpdir(), 'apkmirror_cookies.txt');
+      const curlArgs = ['-fSL', '--proto', '=https', '--proto-redir', '=https', '--max-time', '180', '-o', destPath, '-e', page3Url];
+      if (fs.existsSync(cookieFile)) {
+        curlArgs.push('-b', cookieFile);
+      }
+      curlArgs.push('--', finalUrl);
+      await runCommand('curl', curlArgs, { timeout: 190_000 });
+    }
 
     if (!fs.existsSync(destPath)) throw new Error(`File not found after download: ${destPath}`);
     const stats = fs.statSync(destPath);
