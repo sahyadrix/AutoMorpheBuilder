@@ -751,5 +751,12 @@
       "Spoof client version": true,
       "Support external downloader": true
     }
+  },
+  "WaggBR/Wagg13Patch_Morphe": {
+    "eu.duong.imagedatefixer": {
+      "Bypass screenshot restrictions": false,
+      "MicroG integration": false,
+      "Unlock Premium": true
+    }
   }
 }
