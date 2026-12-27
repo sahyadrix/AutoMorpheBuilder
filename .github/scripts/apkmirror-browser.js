@@ -72,14 +72,14 @@ async function navigateApkmirror(page, url) {
 
   const cookieFile = getCookieFilePath();
   const context = typeof page.context === 'function' ? page.context() : null;
+  const defaultUa = getImpersonateTargets()[0]?.userAgent || '';
+  const session = new HttpSession(defaultUa);
+  loadCookies(session, cookieFile);
+  await syncCookiesToContext(context, session, target.href);
 
-  return withApkmirrorPacing(async (gate) => {
-    const defaultUa = getImpersonateTargets()[0]?.userAgent || '';
-    const session = new HttpSession(defaultUa);
-    loadCookies(session, cookieFile);
-    await syncCookiesToContext(context, session, target.href);
-
-    for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    // Only hold the flock pacing lock during the actual browser navigation.
+    const outcome = await withApkmirrorPacing(async (gate) => {
       let latest;
       const onResponse = (response) => {
         if (response.request().isNavigationRequest() && response.frame() === page.mainFrame()) {
@@ -98,7 +98,7 @@ async function navigateApkmirror(page, url) {
         if (!latest) latest = initial;
         await page.waitForTimeout(attempt ? 8000 : 1500);
 
-let title = await page.title();
+        let title = await page.title();
         let blocked = CHALLENGE_TITLE.test(title);
         if (blocked && ![404, 429].includes(latest?.status())) {
           // Give the current challenge a bounded chance to navigate itself.
@@ -121,43 +121,55 @@ let title = await page.title();
         }
 
         if (!blocked && status >= 200 && status < 400) {
-          return;
+          return { ok: true };
         }
 
         if (status === 429) {
           await gate.cooldown((await latest?.allHeaders?.())?.['retry-after']);
-          throw Object.assign(new Error(`APKMirror ${blocked ? 'Cloudflare block' : 'navigation failure'} (HTTP 429)`), { status: 429 });
+          throw Object.assign(
+            new Error(`APKMirror ${blocked ? 'Cloudflare block' : 'navigation failure'} (HTTP 429)`),
+            { status: 429 }
+          );
         }
 
-        if (blocked && isChallenge(status, title, headers)) {
-          if (attempt === 0) {
-            // Attempt 0: try solving Cloudflare challenge via cf_get.js (/cookies)
-            const { solved, userAgent } = await solveChallenge(target.href, session);
-            if (solved) {
-              saveCookies(session, cookieFile, userAgent);
-              await syncCookiesToContext(context, session, target.href);
-              continue;
-            }
-          } else {
-            // Attempt 1: fallback to rendered HTML directly via cf_get.js (/html)
-            const { html: solverHtml } = await fetchFromSolverHtml(target.href);
-            if (solverHtml) {
-              await page.setContent(solverHtml, { waitUntil: 'domcontentloaded' });
-              return;
-            }
-          }
-        }
-
-        const error = Object.assign(
-          new Error(`APKMirror ${blocked ? 'Cloudflare block' : 'navigation failure'} (HTTP ${status})`),
-          { status }
-        );
-        if (attempt || !blocked || status === 404) throw error;
+        return { ok: false, blocked, status, title, headers };
       } finally {
         page.off?.('response', onResponse);
       }
+    });
+
+    if (outcome.ok) {
+      return;
     }
-  });
+
+    const { blocked, status, title, headers } = outcome;
+
+    // Run slow solver calls OUTSIDE the flock pacing lock.
+    if (blocked && isChallenge(status, title, headers)) {
+      if (attempt === 0) {
+        const { solved, userAgent } = await solveChallenge(target.href, session);
+        if (solved) {
+          saveCookies(session, cookieFile, userAgent);
+          await syncCookiesToContext(context, session, target.href);
+          continue;
+        }
+      } else {
+        const { html: solverHtml } = await fetchFromSolverHtml(target.href);
+        if (solverHtml) {
+          await page.setContent(solverHtml, { waitUntil: 'domcontentloaded' });
+          return;
+        }
+      }
+    }
+
+    const error = Object.assign(
+      new Error(`APKMirror ${blocked ? 'Cloudflare block' : 'navigation failure'} (HTTP ${status})`),
+      { status }
+    );
+    if (attempt || !blocked || status === 404) {
+      throw error;
+    }
+  }
 }
 
 async function openApkmirror(chromium) {
