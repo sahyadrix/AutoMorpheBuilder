@@ -445,6 +445,49 @@ jobs:
           RUNNER_TEMP: ${{ runner.temp }}
         run: node "$GITHUB_WORKSPACE/.github/scripts/download-supported-apk.js"
 
+      - name: Capture missing signer (TOFU)
+        if: steps.getapk.outcome == 'success'
+        env:
+          APP_ID: ${{ matrix.appId }}
+          APK: ${{ steps.getapk.outputs.apk }}
+          APK_VERSION: ${{ steps.getapk.outputs.version }}
+          ANDROID_HOME: /tmp/android-sdk
+          ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION }}
+        run: |
+          SIGNERS_FILE=".github/scripts/apk-signers.json"
+          if jq -e --arg pkg "$APP_ID" 'has($pkg)' "$SIGNERS_FILE" >/dev/null 2>&1; then
+            echo "$APP_ID is already pinned in apk-signers.json — skipping."
+            exit 0
+          fi
+
+          APKSIGNER="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION/apksigner"
+          CERT_OUT=$("$APKSIGNER" verify --print-certs "$APK" 2>/dev/null || true)
+          SHA256=$(printf '%s\n' "$CERT_OUT" | sed -n 's/.*SHA-256 digest: \([0-9a-fA-F]*\).*/\1/p' | head -n1 | tr '[:upper:]' '[:lower:]')
+          SUBJECT=$(printf '%s\n' "$CERT_OUT" | sed -n 's/.*certificate DN: \(.*\)/\1/p' | head -n1)
+
+          if [ -z "$SHA256" ]; then
+            echo "::warning::Could not extract SHA-256 for $APP_ID"
+            exit 0
+          fi
+
+          mkdir -p out-signers
+          jq -n \
+            --arg pkg "$APP_ID" \
+            --arg sha "$SHA256" \
+            --arg subj "$SUBJECT" \
+            --arg ver "$APK_VERSION" \
+            '{($pkg): {sha256: [$sha], subject: $subj, seen: $ver}}' \
+            > "out-signers/${APP_ID}.json"
+          echo "::notice::Captured new signer for $APP_ID ($SHA256)"
+
+      - name: Upload new signer snippet
+        if: hashFiles('out-signers/*.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: new-signer-${{ matrix.appId }}
+          path: out-signers/*.json
+          retention-days: 1
+
       - name: Patch ${{ matrix.name }} with morphe-desktop
         id: patch
         continue-on-error: true
@@ -609,6 +652,42 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/pipeline/prune_old_releases.sh
+
+      - name: Download new signer snippets
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          pattern: 'new-signer-*'
+          path: new-signers
+          merge-multiple: true
+        continue-on-error: true
+
+      - name: Auto-pin new app signers (TOFU)
+        if: ${{ !cancelled() && hashFiles('new-signers/*.json') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SIGNERS_FILE=".github/scripts/apk-signers.json"
+          UPDATED=false
+          for f in new-signers/*.json; do
+            [ -f "$f" ] || continue
+            PKG=$(jq -r 'keys[0]' "$f")
+            # Double-check it wasn't already added so we never overwrite an existing signer
+            if ! jq -e --arg pkg "$PKG" 'has($pkg)' "$SIGNERS_FILE" >/dev/null 2>&1; then
+              jq -s '.[0] * .[1]' "$SIGNERS_FILE" "$f" > "${SIGNERS_FILE}.tmp"
+              mv "${SIGNERS_FILE}.tmp" "$SIGNERS_FILE"
+              UPDATED=true
+              echo "Pinned new signer for $PKG"
+            fi
+          done
+
+          if [ "$UPDATED" = true ]; then
+            jq -S '.' "$SIGNERS_FILE" > "${SIGNERS_FILE}.tmp" && mv "${SIGNERS_FILE}.tmp" "$SIGNERS_FILE"
+            git -c user.name='GitHub Actions' -c user.email='actions@github.com' \
+              commit -m 'chore: auto-pin new app signers (TOFU)' -- "$SIGNERS_FILE"
+            gh auth setup-git --hostname github.com
+            git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
+          fi
 
       - name: Delete this run's temporary artifacts
         if: always() && steps.publish.outcome == 'success'
