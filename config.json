@@ -95,9 +95,8 @@
       "apkmirror_path": "x-corp/twitter",
       "min_sdk": 28,
       "display_name": "X"
-    }
-  },
-  "eu.duong.imagedatefixer": {
+    },
+      "eu.duong.imagedatefixer": {
       "name": "ivdf",
       "repo": "WaggBR/Wagg13Patch_Morphe",
       "branch": "main",
@@ -112,6 +111,7 @@
         "MorpheApp/morphe-patches": ["Disable Play Store updates"]
       }
     },
+  },
   "cli": {
     "repo": "MorpheApp/morphe-desktop",
     "branch": "main"
