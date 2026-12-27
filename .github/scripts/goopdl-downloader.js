@@ -70,9 +70,20 @@ async function downloadAndValidate({ packageId, version, arch, expected, exec, o
         '--splits', '--no-extras', '--profile', 'Pv',
         '--integrity-manifest', manifestPath, '-o', temp,
       ], runOpts);
-    } catch {
-      // Upstream stderr can include token/delivery URLs; never forward it to CI logs.
-      throw new Error('Google Play download unavailable or timed out');
+    } catch (err) {
+      const raw = String(err?.stderr || err?.message || '').trim();
+      const safe = raw
+        .replace(/https?:\/\/\S+/gi, '[URL]')
+        .replace(/(token|auth|aas|cookie|bearer)[\s=:]+\S+/gi, '$1=[REDACTED]')
+        .split('\n')
+        .slice(-5)
+        .join(' | ');
+      const detail = [
+        err?.killed ? 'killed/timeout' : null,
+        err?.code != null ? `code=${err.code}` : null,
+        safe || null,
+      ].filter(Boolean).join(' ');
+      throw new Error(`Google Play download unavailable or timed out (${detail || 'unknown error'})`);
     }
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     if (!Array.isArray(manifest.files) || !manifest.files.length) throw new Error('Empty Google Play delivery manifest');
@@ -121,3 +132,4 @@ async function downloadAndValidate({ packageId, version, arch, expected, exec, o
 }
 
 module.exports = { downloadWithGoopdl };
+```[cite: 9]
