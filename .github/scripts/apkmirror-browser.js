@@ -98,7 +98,15 @@ async function navigateApkmirror(page, url) {
         if (!latest) latest = initial;
         await page.waitForTimeout(attempt ? 8000 : 1500);
 
-        let title = await page.title();
+let title = await page.title();
+        let blocked = CHALLENGE_TITLE.test(title);
+        if (blocked && ![404, 429].includes(latest?.status())) {
+          // Give the current challenge a bounded chance to navigate itself.
+          await page.waitForTimeout(8000);
+          title = await page.title();
+          blocked = CHALLENGE_TITLE.test(title);
+        }
+
         const status = latest?.status() || 0;
         let headers = null;
         try {
@@ -112,37 +120,21 @@ async function navigateApkmirror(page, url) {
           headers = null;
         }
 
-        let blocked = CHALLENGE_TITLE.test(title) || isChallenge(status, title, headers);
-
-        if (blocked && ![404, 429].includes(status)) {
-          // Give the browser challenge a bounded chance to self-resolve first.
-          await page.waitForTimeout(8000);
-          title = await page.title();
-          blocked = CHALLENGE_TITLE.test(title) || isChallenge(status, title, headers);
-        }
-
         if (!blocked && status >= 200 && status < 400) {
           return;
         }
 
         if (status === 429) {
-          const retryAfter = (await latest?.allHeaders?.())?.['retry-after'];
-          await gate.cooldown(retryAfter);
-          throw Object.assign(new Error(`APKMirror rate limit (HTTP 429)`), { status: 429 });
+          await gate.cooldown((await latest?.allHeaders?.())?.['retry-after']);
+          throw Object.assign(new Error(`APKMirror ${blocked ? 'Cloudflare block' : 'navigation failure'} (HTTP 429)`), { status: 429 });
         }
 
-        if (status === 404) {
-          throw Object.assign(new Error(`APKMirror not found (HTTP 404)`), { status: 404 });
-        }
-
-        if (blocked) {
+        if (blocked && isChallenge(status, title, headers)) {
           // 1. Try solving Cloudflare challenge via cf_get.js (/cookies)
           const { solved, userAgent } = await solveChallenge(target.href, session);
           if (solved) {
             saveCookies(session, cookieFile, userAgent);
             await syncCookiesToContext(context, session, target.href);
-
-            // If this is the first attempt, loop around and retry page.goto() with fresh cookies
             if (attempt === 0) {
               continue;
             }
@@ -160,7 +152,7 @@ async function navigateApkmirror(page, url) {
           new Error(`APKMirror ${blocked ? 'Cloudflare block' : 'navigation failure'} (HTTP ${status})`),
           { status }
         );
-        if (attempt || !blocked) throw error;
+        if (attempt || !blocked || status === 404) throw error;
       } finally {
         page.off?.('response', onResponse);
       }
