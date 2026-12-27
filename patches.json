@@ -795,5 +795,30 @@
       "Spoof install source": false,
       "Unlock Pro": true
     }
+  },
+  "durgesh0505/chiggi_morphe_patches": {
+    "com.lemon.lvoverseas": {
+      "Allow Functional Network Hosts": true,
+      "Block All Login Screens": true,
+      "Block Telemetry & Trackers": true,
+      "Bypass Effects Region Restriction": true,
+      "Bypass GeoBlock Region Restriction": true,
+      "Bypass Signature Check": true,
+      "Bypass Unsafe Package Modal": true,
+      "Change Package Name": false,
+      "Disable Forced Update": true,
+      "Do Not Persist Cracking Verdict": false,
+      "Hide VPN and Proxy Flags": true,
+      "Locale Assets Slimmer": false,
+      "Neutralize Play Billing": true,
+      "Redirect API to v2 Boot": false,
+      "Remove Ads": true,
+      "Remove Login Prompts": true,
+      "Remove Watermark": true,
+      "Spoof Region to USA": true,
+      "Unlock Premium Templates": true,
+      "Unlock Ultra HD Export": true,
+      "Unlock Ultra Plan": true
+    }
   }
 }
