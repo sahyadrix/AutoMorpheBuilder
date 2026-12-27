@@ -132,4 +132,3 @@ async function downloadAndValidate({ packageId, version, arch, expected, exec, o
 }
 
 module.exports = { downloadWithGoopdl };
-```[cite: 9]
