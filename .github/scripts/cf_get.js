@@ -1,12 +1,29 @@
 #!/usr/bin/env node
 'use strict';
 
+/**
+ * cf_get.js — Cloudflare-aware HTTP client and file downloader.
+ *
+ * Supports two CLI modes:
+ *   1. Fetch HTML:    node cf_get.js <url> [cookieFile]
+ *   2. Download file: node cf_get.js download <url> <destPath> [referer] [cookieFile]
+ *
+ * Rotates through browser-like User-Agent profiles, persists Netscape-format
+ * cookies across runs, and falls back to an external CF solver service
+ * (CF_SOLVER_URL, default http://localhost:8000) when challenged.
+ */
+
 const fs = require('node:fs');
 const path = require('node:path');
 const { URL } = require('node:url');
 const { pipeline } = require('node:stream/promises');
 const { Readable } = require('node:stream');
 
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+/** Substrings that indicate a Cloudflare or anti-bot challenge page. */
 const CHALLENGE_PHRASES = [
   'just a moment...',
   'attention required!',
@@ -16,6 +33,7 @@ const CHALLENGE_PHRASES = [
   'challenges.cloudflare.com',
 ];
 
+/** Browser User-Agent profiles rotated on each fetch/download attempt. */
 const IMPERSONATE_TARGETS = [
   {
     name: 'chrome',
@@ -34,11 +52,17 @@ const IMPERSONATE_TARGETS = [
   },
 ];
 
+// ---------------------------------------------------------------------------
+// Cookie Storage & HTTP Session
+// ---------------------------------------------------------------------------
+
+/** Lightweight in-memory cookie jar with Netscape-compatible fields. */
 class CookieJar {
   constructor() {
     this.cookies = [];
   }
 
+  /** Insert or overwrite a cookie keyed by (name, domain, path). */
   set(name, value, { domain = '', cookiePath = '/', secure = false, expires = 0 } = {}) {
     if (!name) return;
     const entry = {
@@ -59,6 +83,7 @@ class CookieJar {
     }
   }
 
+  /** Serialize non-expired cookies matching the target URL's host and path. */
   toHeaderString(targetUrl) {
     let hostname = '';
     let pathname = '/';
@@ -67,7 +92,7 @@ class CookieJar {
       hostname = u.hostname.toLowerCase();
       pathname = u.pathname || '/';
     } catch {
-      // Ignore invalid URL
+      // Ignore invalid URL and fall back to matching all stored cookies.
     }
 
     const nowSec = Math.floor(Date.now() / 1000);
@@ -83,11 +108,13 @@ class CookieJar {
       .join('; ');
   }
 
+  /** Serialize every cookie in the jar regardless of host/expiry. */
   toAllHeaderString() {
     return this.cookies.map((c) => `${c.name}=${c.value}`).join('; ');
   }
 }
 
+/** Minimal fetch wrapper that manages headers, timeouts, and Set-Cookie parsing. */
 class HttpSession {
   constructor(userAgent = '') {
     this.jar = new CookieJar();
@@ -97,6 +124,7 @@ class HttpSession {
     }
   }
 
+  /** Perform a GET request with automatic Cookie injection and Set-Cookie capture. */
   async get(url, { headers = {}, timeoutMs = 15000, redirect = 'follow' } = {}) {
     const mergedHeaders = { ...this.headers, ...headers };
     const cookieHeader = this.jar.toHeaderString(url);
@@ -137,6 +165,7 @@ class HttpSession {
               cookiePath = attr.slice('path='.length) || '/';
             }
           }
+          // Default to the response URL's hostname if the cookie omits Domain.
           if (!domain) {
             try {
               domain = new URL(res.url || url).hostname;
@@ -155,6 +184,11 @@ class HttpSession {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Challenge Detection & Helpers
+// ---------------------------------------------------------------------------
+
+/** Return true if status, headers, or body look like a Cloudflare challenge. */
 function isChallenge(statusCode, text = '', headers = null) {
   if (statusCode === 403 || statusCode === 503) {
     return true;
@@ -166,10 +200,47 @@ function isChallenge(statusCode, text = '', headers = null) {
   return CHALLENGE_PHRASES.some((phrase) => lower.includes(phrase));
 }
 
+/** Return the list of User-Agent profiles to try (capped at 8). */
 function getImpersonateTargets() {
   return IMPERSONATE_TARGETS.slice(0, 8);
 }
 
+/** Return the resolved response URL, or `fallback` if unavailable. */
+function effectiveUrl(resp, fallback) {
+  try {
+    const u = String(resp?.url || '');
+    return u || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** Detect when a file download actually returned an HTML/XML interstitial page. */
+function htmlInterstitial(headBuf, headers) {
+  let ct;
+  try {
+    ct = String(headers?.get('content-type') || '').toLowerCase();
+  } catch {
+    ct = '';
+  }
+  if (ct.includes('text/html') || ct.includes('application/xml')) {
+    return true;
+  }
+  const buf = Buffer.isBuffer(headBuf) ? headBuf : Buffer.from(headBuf || '');
+  const probe = buf.subarray(0, 64).toString('utf8').trimStart();
+  return probe.startsWith('<');
+}
+
+/** Return the base URL of the external CF solver service (no trailing slash). */
+function getSolverBaseUrl() {
+  return (process.env.CF_SOLVER_URL || 'http://localhost:8000').replace(/\/+$/, '');
+}
+
+// ---------------------------------------------------------------------------
+// Cookie Persistence
+// ---------------------------------------------------------------------------
+
+/** Load Netscape-format cookies (and optional cf_ua.txt) into `session`. */
 function loadCookies(session, cookieFile) {
   if (!cookieFile || !fs.existsSync(cookieFile)) {
     return;
@@ -190,9 +261,10 @@ function loadCookies(session, cookieFile) {
       }
     }
   } catch {
-    // Ignore unreadable cookie file
+    // Ignore unreadable cookie file and proceed with an empty jar.
   }
 
+  // Reuse the User-Agent paired with solved cookies if present.
   const tempDir = path.dirname(path.resolve(cookieFile));
   const uaPath = path.join(tempDir, 'cf_ua.txt');
   if (fs.existsSync(uaPath)) {
@@ -202,11 +274,12 @@ function loadCookies(session, cookieFile) {
         session.headers['User-Agent'] = ua;
       }
     } catch {
-      // Ignore unreadable UA file
+      // Ignore unreadable UA file.
     }
   }
 }
 
+/** Persist cookies in Netscape format alongside optional cf_ua.txt and cf_cookies.txt. */
 function saveCookies(session, cookieFile, userAgent = '') {
   if (!cookieFile) return;
   try {
@@ -232,38 +305,26 @@ function saveCookies(session, cookieFile, userAgent = '') {
       fs.writeFileSync(path.join(tempDir, 'cf_cookies.txt'), cookieHeader, 'utf8');
     }
   } catch {
-    // Ignore write failures
+    // Ignore write failures; cookies are an optimization, not fatal.
   }
 }
 
-function effectiveUrl(resp, fallback) {
+/** Record which fetch path succeeded (e.g. 'http_client' or 'solver_html <url>'). */
+function writeSourceNote(cookieFile, note) {
+  if (!cookieFile) return;
   try {
-    const u = String(resp?.url || '');
-    return u || fallback;
+    const tempDir = path.dirname(path.resolve(cookieFile));
+    fs.writeFileSync(path.join(tempDir, 'cf_source.txt'), note, 'utf8');
   } catch {
-    return fallback;
+    // Ignore write failures.
   }
 }
 
-function htmlInterstitial(headBuf, headers) {
-  let ct;
-  try {
-    ct = String(headers?.get('content-type') || '').toLowerCase();
-  } catch {
-    ct = '';
-  }
-  if (ct.includes('text/html') || ct.includes('application/xml')) {
-    return true;
-  }
-  const buf = Buffer.isBuffer(headBuf) ? headBuf : Buffer.from(headBuf || '');
-  const probe = buf.subarray(0, 64).toString('utf8').trimStart();
-  return probe.startsWith('<');
-}
+// ---------------------------------------------------------------------------
+// External Solver Integration
+// ---------------------------------------------------------------------------
 
-function getSolverBaseUrl() {
-  return (process.env.CF_SOLVER_URL || 'http://localhost:8000').replace(/\/+$/, '');
-}
-
+/** Ask the CF solver `/cookies` endpoint for clearance cookies and User-Agent. */
 async function solveChallenge(targetUrl, session) {
   const solverUrl = getSolverBaseUrl();
   try {
@@ -284,6 +345,7 @@ async function solveChallenge(targetUrl, session) {
       const cookies = data?.cookies ?? {};
       const userAgent = String(data?.user_agent || '');
 
+      // Fall back to the parent domain (e.g. .example.com) if solver omits domain.
       let parsedHost = '';
       try {
         parsedHost = new URL(targetUrl).hostname || '';
@@ -322,16 +384,7 @@ async function solveChallenge(targetUrl, session) {
   return { solved: false, userAgent: '' };
 }
 
-function writeSourceNote(cookieFile, note) {
-  if (!cookieFile) return;
-  try {
-    const tempDir = path.dirname(path.resolve(cookieFile));
-    fs.writeFileSync(path.join(tempDir, 'cf_source.txt'), note, 'utf8');
-  } catch {
-    // Ignore write failures
-  }
-}
-
+/** Fetch fully rendered HTML from the CF solver `/html` endpoint. */
 async function fetchFromSolverHtml(targetUrl) {
   const solverUrl = getSolverBaseUrl();
   let resp;
@@ -366,6 +419,11 @@ async function fetchFromSolverHtml(targetUrl) {
   return { html: null, finalUrl: '' };
 }
 
+// ---------------------------------------------------------------------------
+// File Download & CLI Entrypoint
+// ---------------------------------------------------------------------------
+
+/** Stream a binary file to `destPath`, rotating targets and solving challenges. */
 async function downloadFile(url, destPath, referer = '', cookieFile = '') {
   fs.mkdirSync(path.dirname(path.resolve(destPath)), { recursive: true });
   const tempDest = `${destPath}.part`;
@@ -388,6 +446,7 @@ async function downloadFile(url, destPath, referer = '', cookieFile = '') {
       });
 
       if (isChallenge(resp.status, '', resp.headers)) {
+        // Retry once without Referer before calling the solver.
         if (referer) {
           const respNoRef = await s.get(url, {
             timeoutMs: 300000,
@@ -420,10 +479,10 @@ async function downloadFile(url, destPath, referer = '', cookieFile = '') {
         let rejected = false;
         let probing = true;
 
-        const webStream = resp.body;
-        const nodeStream = Readable.fromWeb(webStream);
+        const nodeStream = Readable.fromWeb(resp.body);
         const outStream = fs.createWriteStream(tempDest);
 
+        // Abort early if the first chunk is an HTML/XML challenge page.
         nodeStream.on('data', (chunk) => {
           if (probing) {
             probing = false;
@@ -450,7 +509,7 @@ async function downloadFile(url, destPath, referer = '', cookieFile = '') {
             try {
               fs.unlinkSync(tempDest);
             } catch {
-              // Ignore cleanup error
+              // Ignore cleanup error.
             }
           }
           continue;
@@ -471,7 +530,7 @@ async function downloadFile(url, destPath, referer = '', cookieFile = '') {
         try {
           fs.unlinkSync(tempDest);
         } catch {
-          // Ignore cleanup error
+          // Ignore cleanup error.
         }
       }
     }
@@ -480,12 +539,14 @@ async function downloadFile(url, destPath, referer = '', cookieFile = '') {
   return false;
 }
 
+/** CLI dispatcher for HTML fetch and binary download modes. */
 async function main() {
   const args = process.argv.slice(2);
   if (args.length < 1) {
     process.exit(2);
   }
 
+  // Subcommand: download <url> <dest> [referer] [cookieFile]
   if (args[0] === 'download') {
     if (args.length < 3) {
       process.exit(2);
@@ -498,6 +559,7 @@ async function main() {
     process.exit(success ? 0 : 1);
   }
 
+  // Default mode: fetch HTML <url> [cookieFile]
   const url = args[0];
   const cookieFile = args[1] || '';
   const targets = getImpersonateTargets();
@@ -544,10 +606,11 @@ async function main() {
         process.exit(0);
       }
     } catch {
-      // Try next target
+      // Try next User-Agent target.
     }
   }
 
+  // Final fallback: ask the solver directly if all targets failed.
   const { html: solverHtml, finalUrl: solverFinal } = await fetchFromSolverHtml(
     url
   );
@@ -581,3 +644,131 @@ module.exports = {
   fetchFromSolverHtml,
   downloadFile,
 };
+```[cite: 9]
+
+---
+
+### 2. `.github/scripts/uptodown-downloader.js`
+
+```javascript
+'use strict';
+
+/**
+ * uptodown-downloader.js — Resolve direct APK download URLs from Uptodown.
+ *
+ * Uses each app's `uptodown_url` from config.json, fetches the `/versions`
+ * page (falling back to the CF solver if challenged), finds the matching
+ * version entry, and extracts the download token from the version page.
+ */
+
+const htmlParser = require('../../src/download/html');
+const { loadConfig } = require('../../src/download/config');
+const {
+  isChallenge,
+  fetchFromSolverHtml,
+  getImpersonateTargets,
+} = require('./cf_get');
+
+/** Look up the configured Uptodown base URL for `packageId` (or `APK_BUILD_ID`). */
+function getUptodownUrl(packageId) {
+  const config = loadConfig();
+  const buildId = process.env.APK_BUILD_ID || packageId;
+  return config.patch_repos?.[buildId]?.uptodown_url || null;
+}
+
+/** Fetch HTML directly, falling back to the CF solver on challenges or network errors. */
+async function fetchHtml(url) {
+  const ua = getImpersonateTargets()[0]?.userAgent
+    || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
+  try {
+    const res = await fetch(url, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(25_000),
+      headers: {
+        'User-Agent': ua,
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+    const text = await res.text();
+    if (res.ok && !isChallenge(res.status, text, res.headers)) {
+      return text;
+    }
+    if (!isChallenge(res.status, text, res.headers)) {
+      throw new Error(`HTTP ${res.status} for ${url}`);
+    }
+  } catch (err) {
+    // Fall through to cf-solver on challenge/network error.
+    console.error(`[uptodown] Direct fetch failed (${err.message}); trying cf-solver...`);
+  }
+
+  const { html } = await fetchFromSolverHtml(url);
+  if (!html) {
+    throw new Error(`Failed to fetch ${url} (both direct and cf-solver failed)`);
+  }
+  return html;
+}
+
+/** Resolve a direct `dw.uptodown.net` download URL for `packageId` at `version`. */
+async function resolveUptodownUrl(packageId, version) {
+  const baseUrl = getUptodownUrl(packageId);
+  if (!baseUrl) {
+    throw new Error(`No uptodown_url configured for ${packageId}`);
+  }
+
+  // Step 1: Load the /versions listing page.
+  const versionsUrl = `${baseUrl.replace(/\/+$/, '')}/versions`;
+  console.error(`[uptodown] Checking versions: ${versionsUrl}`);
+  const versionsHtml = await fetchHtml(versionsUrl);
+  const $v = htmlParser.load(versionsHtml);
+
+  // Step 2: Match the target version via [data-url] cards first, then /download/ links.
+  let versionPageUrl = null;
+  $v('[data-url]').each((_, el) => {
+    const verText = $v(el).find('.version').first().text().trim() || $v(el).text();
+    if (verText.includes(version)) {
+      const href = $v(el).attr('data-url');
+      if (href && href.startsWith('http')) {
+        versionPageUrl = href;
+        return false; // break
+      }
+    }
+  });
+
+  if (!versionPageUrl) {
+    $v('a[href*="/download/"]').each((_, el) => {
+      const text = $v(el).text().trim();
+      if (text.includes(version)) {
+        const href = $v(el).attr('href');
+        if (href && href.startsWith('http')) {
+          versionPageUrl = href;
+          return false; // break
+        }
+      }
+    });
+  }
+
+  if (!versionPageUrl) {
+    throw new Error(`Version ${version} not found on Uptodown (${versionsUrl})`);
+  }
+
+  // Step 3: Load the version page and extract the download button's data-url token.
+  console.error(`[uptodown] Version page: ${versionPageUrl}`);
+  const pageHtml = await fetchHtml(versionPageUrl);
+  const $p = htmlParser.load(pageHtml);
+
+  const dataUrl = $p('#detail-download-button').attr('data-url')
+    || $p('button[data-url]').first().attr('data-url');
+  if (!dataUrl) {
+    throw new Error(`Download token/URL not found on Uptodown page ${versionPageUrl}`);
+  }
+
+  const finalUrl = dataUrl.startsWith('http')
+    ? dataUrl
+    : `https://dw.uptodown.net/dwn/${dataUrl}`;
+  console.error(`[uptodown] Resolved URL: ${finalUrl}`);
+  return { url: finalUrl, source: 'uptodown' };
+}
+
+module.exports = { getUptodownUrl, resolveUptodownUrl };
