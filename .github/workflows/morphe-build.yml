@@ -43,21 +43,14 @@ jobs:
   # ---------------------------------------------------------------------------
   # Job 1: check-versions
   # Resolves latest Morphe CLI & patch versions, checks patch compatibility,
-  # filters out apps whose releases are already up-to-date, and optionally
-  # pre-downloads APKs in parallel before the build matrix starts.
+  # filters out apps whose releases are already up-to-date, and uses an
+  # auto-hybrid pre-download: starts `cf-solver` on demand only when 3+ apps
+  # need building (and PRE_DOWNLOAD != 'off').
   # ---------------------------------------------------------------------------
   check-versions:
     if: github.event_name != 'schedule' || vars.DAILY_BUILDS != 'paused'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Sidecar container used to bypass Cloudflare challenges on APKMirror/Uptodown/APKCombo
-    services:
-      cf-solver:
-        image: ghcr.io/sarperavci/cloudflarebypassforscraping:latest
-        ports:
-          - 8000:8000
-        options: >-
-          --shm-size=1g
     permissions:
       contents: read
       actions: read
@@ -215,9 +208,17 @@ jobs:
           key: apk-urls-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: apk-urls-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
 
-      - name: Wait for CF solver
-        if: steps.filter.outputs.should-build == 'true' && vars.PRE_DOWNLOAD != 'off'
+      # Auto-hybrid: start CF solver on demand only when 3+ apps need building
+      # (and PRE_DOWNLOAD != 'off'). For 1-2 apps, skip container startup here
+      # and let the parallel `build` matrix handle downloads/cache directly.
+      - name: Start CF solver (on demand)
+        if: >-
+          steps.filter.outputs.should-build == 'true' &&
+          vars.PRE_DOWNLOAD != 'off' &&
+          fromJSON(steps.filter.outputs.matrix-include)[2] != null
         run: |
+          docker run -d --name cf-solver -p 8000:8000 --shm-size=1g \
+            ghcr.io/sarperavci/cloudflarebypassforscraping:latest
           for _ in $(seq 1 30); do
             if curl -sf http://localhost:8000/browsers >/dev/null 2>&1; then
               echo "CF solver is ready"
@@ -227,10 +228,13 @@ jobs:
           done
           echo "::warning::CF solver did not respond on localhost:8000 in time"
 
-      # Pre-fetches APKs in parallel so matrix jobs can start patching right away
+      # Pre-fetches APKs in parallel for 3+ app runs so matrix jobs share one CF solver
       - name: Pre-download APKs (parallel)
         id: download-apks
-        if: steps.filter.outputs.should-build == 'true' && vars.PRE_DOWNLOAD != 'off'
+        if: >-
+          steps.filter.outputs.should-build == 'true' &&
+          vars.PRE_DOWNLOAD != 'off' &&
+          fromJSON(steps.filter.outputs.matrix-include)[2] != null
         env:
           REPO_VERSIONS: ${{ steps.check.outputs.repo-versions }}
           APKMIRROR_API_USER: ${{ secrets.APKMIRROR_API_USER }}
@@ -243,7 +247,10 @@ jobs:
         run: bash .github/scripts/pipeline/pre_download_apks.sh
 
       - name: Upload pre-downloaded APKs
-        if: steps.filter.outputs.should-build == 'true' && vars.PRE_DOWNLOAD != 'off'
+        if: >-
+          steps.filter.outputs.should-build == 'true' &&
+          vars.PRE_DOWNLOAD != 'off' &&
+          fromJSON(steps.filter.outputs.matrix-include)[2] != null
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: pre-downloaded-apks
