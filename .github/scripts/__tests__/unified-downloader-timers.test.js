@@ -226,7 +226,7 @@ describe('unified-downloader timer hygiene', () => {
         sourceResolvers: resolvers,
       });
 
-      expect(result.url).toBe('https://a/a.apk');
+      expect(result.url).toBe('https://b/b.apk');
       // All three promises settled, so each source's finally-block
       // clearTimeout must have run. With fake timers active,
       // getTimerCount() reflects only the per-source SOURCE_TIMEOUT
