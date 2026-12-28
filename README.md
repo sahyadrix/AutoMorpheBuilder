@@ -64,7 +64,7 @@ The badges follow the repository named below. A new fork inherits these links un
 
 | Workflow | File | Trigger | Purpose |
 |----------|------|---------|---------|
-| **Build Morphe-patched apps** | `morphe-build.yml` | daily 05:15 UTC + manual | Resolves versions, skips complete matching releases, and builds, signs and publishes the rest. By default it keeps two releases per app. Manually select apps to rebuild them, or tick **force** to rebuild without checking existing releases. |
+| **Build Morphe-patched apps** | `morphe-build.yml` | Running 3 times a day (05:45 AM, 01:45 PM, and 09:45 PM IST)  + manual | Resolves versions, skips complete matching releases, and builds, signs and publishes the rest. By default it keeps two releases per app. Manually select apps to rebuild them, or tick **force** to rebuild without checking existing releases. |
 | **Update patches.json from upstream repos** | `update-patches.yml` | manual + `config.json` changes on `main` or `dev` | Syncs patch metadata and README links on the same branch, including repo and branch changes. New patches follow upstream defaults; existing toggles are preserved. |
 | **CI** | `ci.yml` | PR + push to `main`/`dev` + successful metadata refresh on `main` | `npm ci` → `npm run check` (lint, tests, config, agent docs and README table) → ShellCheck + actionlint. |
 | **CodeQL** | `codeql.yml` | PRs targeting and pushes to `main`/`dev` + daily 06:00 UTC | Static security analysis (JavaScript/TypeScript + Actions). |
