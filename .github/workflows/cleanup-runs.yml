@@ -1,50 +1,67 @@
 name: Cleanup workflow runs
 
 on:
-  # Run every Sunday at 06:00 UTC (11:30 AM IST).
-  schedule:
-    - cron: '0 6 * * 0'
-  # Also allow running manually from the Actions tab.
+  # Trigger: manual only — never runs automatically on a schedule.
+  # Click Actions -> Cleanup workflow runs -> Run workflow whenever you want to clean up.
   workflow_dispatch:
 
 permissions:
+  # Minimum permission needed to list and delete GitHub Actions workflow runs.
   actions: write
 
 jobs:
   cleanup:
     runs-on: ubuntu-latest
+    # Safety cap so the job can't hang indefinitely if the API stalls.
     timeout-minutes: 10
     steps:
-      - name: Delete old workflow runs (keep 2 latest passed per workflow)
+      - name: Delete old workflow runs (keep 2 passed + 7 days of failures)
         env:
+          # Built-in GitHub token scoped to this repository.
           GH_TOKEN: ${{ github.token }}
+          # Repository slug in "owner/repo" format (passed via env to avoid script injection).
           GH_REPO: ${{ github.repository }}
+          # Number of newest successful runs to keep for each workflow.
           KEEP_SUCCESS: '2'
+          # Keep failed runs newer than this many days for debugging.
+          KEEP_FAILED_DAYS: '7'
+          # ID of this currently running cleanup job so it never deletes itself.
           CURRENT_RUN_ID: ${{ github.run_id }}
         run: |
+          # -e: stop on error, -u: error on unset variables, -o pipefail: catch errors in pipes.
           set -euo pipefail
 
-          # Loop through every workflow in the repo so future workflows are covered too.
+          # Loop 1: fetch every workflow ID in the repository (covers future workflows automatically).
           gh api "repos/${GH_REPO}/actions/workflows" --paginate --jq '.workflows[].id' |
           while read -r wf_id; do
+            # Skip any blank line returned by the API output.
             [ -n "$wf_id" ] || continue
 
-            # Fetch all completed runs for this workflow, newest first.
-            # Keep the newest KEEP_SUCCESS runs whose conclusion is "success".
+            # Fetch all completed runs for this workflow (in-progress/queued runs are excluded by status=completed),
+            # then use jq to print the IDs of runs that should be deleted:
+            #   - `-s` merges all paginated API pages into one array.
+            #   - Remove the current cleanup run (`$self`) and sort newest -> oldest by `created_at`.
+            #   - Keep set A: the newest KEEP_SUCCESS runs with conclusion == "success".
+            #   - Keep set B: any failed run created less than KEEP_FAILED_DAYS * 86400 seconds ago.
+            #   - Output every remaining run ID that is NOT in either keep set (A + B).
             delete_ids=$(
               gh api "repos/${GH_REPO}/actions/workflows/${wf_id}/runs?status=completed&per_page=100" --paginate \
-                | jq -s --argjson keep "$KEEP_SUCCESS" --argjson self "$CURRENT_RUN_ID" '
+                | jq -s --argjson keep "$KEEP_SUCCESS" --argjson fail_days "$KEEP_FAILED_DAYS" --argjson self "$CURRENT_RUN_ID" '
                     [.[].workflow_runs[] | select(.id != $self)]
                     | sort_by(.created_at) | reverse
-                    | ([.[] | select(.conclusion == "success")][:$keep] | map(.id)) as $keep_ids
+                    | (
+                        ([.[] | select(.conclusion == "success")][:$keep] | map(.id)) +
+                        ([.[] | select(.conclusion == "failure" and (now - (.created_at | fromdateiso8601)) < ($fail_days * 86400))] | map(.id))
+                      ) as $keep_ids
                     | .[]
                     | select(.id as $id | ($keep_ids | index($id)) == null)
                     | .id
                   '
             )
 
-            # Delete each non-kept completed run for this workflow.
+            # Loop 2: delete each selected run ID one at a time via the GitHub REST API.
             while read -r run_id; do
+              # Skip empty input when there is nothing to delete for this workflow.
               [ -n "$run_id" ] || continue
               echo "Deleting run ${run_id} (workflow ${wf_id})"
               gh api -X DELETE "repos/${GH_REPO}/actions/runs/${run_id}"
