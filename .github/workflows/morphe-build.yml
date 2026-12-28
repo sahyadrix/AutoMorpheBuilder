@@ -298,7 +298,7 @@ jobs:
 
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 10
       matrix:
         include: ${{ fromJSON(needs.check-versions.outputs.matrix-include) }}
 
