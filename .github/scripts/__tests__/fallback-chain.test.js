@@ -1,36 +1,51 @@
-// .github/scripts/__tests__/fallback-chain.test.js
 'use strict';
 
-// Tests for parallelResolveSources and the high-level download()
-// fallback chain. Coverage is intentionally minimal — just the three
-// contracts listed in the task:
-//
-//   1. cache hit short-circuits the rest
-//   2. all sources failing throws
-//   3. parallel resolution picks the first fulfilled promise
-//
-// The source resolver tests use sanitized API/HTML fixtures. Playwright
-// is not mocked: the APKMirror HTML parser reads the fixture files and
-// the real child_process APIs launch the fixture apkeep command.
+/**
+ * @file fallback-chain.test.js
+ * @description
+ * Tests for `parallelResolveSources()`, the high-level `download()` fallback
+ * chain, and `resolveApkeepVariant()` arm64-v8a selection in
+ * `.github/scripts/unified-downloader.js`.
+ *
+ * Core contracts verified:
+ *   1. Cache hit short-circuits the rest of the download chain.
+ *   2. All sources failing throws cleanly.
+ *   3. Parallel resolution picks the first fulfilled source by priority order
+ *      (`apkmirror-api` -> `apkmirror` -> `apkeep` when sharding is off).
+ *
+ * Uses sanitized API/HTML fixtures. Playwright is not mocked: the APKMirror
+ * HTML parser reads fixture files and real `child_process` APIs launch the
+ * fixture `apkeep` command.
+ */
 
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 const childProcess = require('node:child_process');
 
+// ---------------------------------------------------------------------------
+// Fixture Paths & Process Shims
+// ---------------------------------------------------------------------------
+
 const fixtureRoot = path.resolve(__dirname, '../../../test/fixtures');
 const fixtureTools = path.join(fixtureRoot, 'fixture-tools');
 const apiFixturePath = path.join(fixtureRoot, 'api', 'apkmirror-success.json');
 const originalPath = process.env.PATH;
 
-// Forward to real child_process while retaining the original call-count
-// assertions. No child_process module is mocked.
+/**
+ * Forward `execFile` to real `child_process` while substituting the fixture
+ * `apkeep` binary so call-count assertions work without mocking the module.
+ */
 const execFile = jest.fn((file, args, ...rest) => {
   const command = file === 'apkeep'
     ? path.join(fixtureTools, process.env.APKEEP_RESULT === 'fail' ? 'apkeep-fail' : 'apkeep')
     : file;
   return childProcess.execFile(command, args, ...rest);
 });
+
+/**
+ * Stub `aapt` / `aapt2` invocations with fixture badging output.
+ */
 const execFileSync = jest.fn((file, args, ...rest) => {
   if (file === 'aapt') {
     return fs.readFileSync(
@@ -46,9 +61,7 @@ const execFileSync = jest.fn((file, args, ...rest) => {
   return childProcess.execFileSync(file, args, ...rest);
 });
 
-// Required for the APKMirror-API path. The real apkMirrorAuthHeader()
-// reads env vars at call time; setting them here keeps the auth path
-// from throwing "APKMIRROR_API_USER and/or APKMIRROR_API_PASS are not set".
+// Required so `apkMirrorAuthHeader()` does not throw during API tests.
 process.env.APKMIRROR_API_USER = 'test-user';
 process.env.APKMIRROR_API_PASS = 'test-pass';
 
@@ -56,22 +69,39 @@ const apiFixture = JSON.parse(fs.readFileSync(apiFixturePath, 'utf8'));
 const { parseApkmirrorFixture } = require('../../../test/fixtures/fixture-tools/parse-apkmirror.js');
 const unifiedDownloader = require('../unified-downloader');
 
-const { parallelResolveSources, download, resolveApkeep, resolveApkeepVariant } = unifiedDownloader;
+const {
+  parallelResolveSources,
+  download,
+  resolveApkeep,
+  resolveApkeepVariant,
+} = unifiedDownloader;
 
+// ---------------------------------------------------------------------------
+// Shared Helpers & Lifecycle Hooks
+// ---------------------------------------------------------------------------
+
+/** @returns {string} Path to a fresh temporary directory. */
 function tmpDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'fallback-test-'));
 }
 
+/** Prepend fixture binaries onto `PATH` and configure `APKEEP_FIXTURE`. */
 function installFixtureTools() {
   process.env.APKEEP_FIXTURE = path.join(fixtureRoot, 'apk-metadata', 'placeholder.apk');
   process.env.APKEEP_RESULT = 'success';
   process.env.PATH = `${fixtureTools}:${process.env.PATH}`;
 }
 
+/**
+ * Build a deterministic HTTPS fixture URL.
+ * @param {string} fileName
+ * @returns {string}
+ */
 function fixtureUrl(fileName) {
   return `https://example.invalid/fixtures/${fileName}`;
 }
 
+/** @returns {object} Stub APKMirror API 200 response. */
 function fixtureApiResponse() {
   return {
     ok: true,
@@ -80,6 +110,7 @@ function fixtureApiResponse() {
   };
 }
 
+/** @returns {Promise<object>} Parsed APKMirror HTML fixture result. */
 function fixtureApkmirrorResolver() {
   return Promise.resolve(parseApkmirrorFixture());
 }
@@ -99,23 +130,18 @@ afterEach(() => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// Suite 1: parallelResolveSources
+// ---------------------------------------------------------------------------
+
 describe('parallelResolveSources', () => {
-  // The package id must match an entry in this repo's config.json
-  // (real config.json has com.google.android.youtube etc.) so that
-  // getApkmirrorPath() returns a path. Without one, the APKMirror
-  // sources are left out of the race unless a resolver is injected.
+  // Must match an entry in config.json so `getApkmirrorPath()` returns a path.
   const PKG = 'com.google.android.youtube';
   const VER = '20.44.38';
 
-  test('returns the first fulfilled source by index (apkmirrorapi wins when apkeep fails)', async () => {
-    // The implementation iterates sources in declaration order
-    // (apkeep → apkmirror-api → apkmirror) and picks the first one
-    // whose promise fulfilled. With the APKPure resolver failing, the
-    // loop skips apkeep and apkmirror-api (the next index) wins.
-    //
-    // APKMirror's HTML response is represented by the sanitized fixture
-    // parser. apkeep's own resolver runs for real and fails on the
-    // APKPure request, which must not start the apkeep binary.
+  test('returns the first fulfilled source by index (apkmirror-api wins when apkeep fails)', async () => {
+    // Priority order is apkmirror-api -> apkmirror -> apkeep.
+    // Even with APKPure returning empty, apkmirror-api wins at index 0.
     global.fetch = jest.fn((url) => {
       if (url.includes('app_version')) {
         return Promise.resolve({ ok: true, text: () => Promise.resolve('') });
@@ -138,8 +164,6 @@ describe('parallelResolveSources', () => {
   });
 
   test('skips every APKMirror source when the package has no apkmirror_path', async () => {
-    // A package missing from config.json has no apkmirror_path, so only
-    // apkeep should run: no APKMirror API or scraper request at all.
     global.fetch = jest.fn(() => Promise.reject(new Error('fetch should not be called')));
     const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
     try {
@@ -149,9 +173,9 @@ describe('parallelResolveSources', () => {
           apkeep: () => Promise.reject(new Error('apkeep: not found')),
         },
       })).rejects.toThrow();
+
       const lines = errSpy.mock.calls.map((c) => c.join(' '));
       expect(lines.some((l) => l.includes('[parallel-resolve] Skipped APKMirror'))).toBe(true);
-      // The old code still raced the APKMirror sources and logged them failing.
       expect(lines.some((l) => /\[parallel-resolve\] apkmirror(-api)? failed/.test(l))).toBe(false);
       expect(global.fetch).not.toHaveBeenCalled();
     } finally {
@@ -159,28 +183,23 @@ describe('parallelResolveSources', () => {
     }
   });
 
-  test('returns the first fulfilled source by index (apkeep wins when it succeeds)', async () => {
-    // Apkeep at index 0 succeeds, so the loop returns it before
-    // considering the later API/HTML sources. apkmirror-api and
-    // apkmirror are abandoned the instant apkeep wins.
-    const apkeepUrl = 'https://example.invalid/apkpure/arm64.xapk';
-    const apkmirrorApi = jest.fn(() => new Promise(() => {}));
+  test('returns the first fulfilled source by index (apkmirror-api wins when it succeeds)', async () => {
+    // `apkmirror-api` is index 0, so it wins before considering lower-priority sources.
+    const apiUrl = 'https://example.invalid/apkmirror/api.apk';
+    const apkeep = jest.fn(() => new Promise(() => {}));
 
     const result = await parallelResolveSources(PKG, VER, {
       execFileImpl: execFile,
       sourceResolvers: {
-        apkeep: async () => ({ url: apkeepUrl, source: 'apkeep' }),
-        apkmirrorApi,
+        apkmirrorApi: async () => ({ url: apiUrl, source: 'apkmirror-api' }),
         apkmirror: fixtureApkmirrorResolver,
+        apkeep,
       },
     });
-    expect(result).toEqual({ url: apkeepUrl, source: 'apkeep' });
+    expect(result).toEqual({ url: apiUrl, source: 'apkmirror-api' });
   });
 
   test('falls through to apkmirror-api when the apkeep resolver fails, without running the apkeep binary', async () => {
-    // The APKPure request fails, so apkeep has no URL to offer. It must
-    // reject (not return a made-up apkpure.com page URL that cannot be
-    // downloaded), and the next source wins.
     global.fetch = jest.fn((url) => {
       if (url.includes('app_version')) return Promise.reject(new Error('apkpure down'));
       return Promise.resolve(fixtureApiResponse());
@@ -210,9 +229,7 @@ describe('parallelResolveSources', () => {
   });
 
   test('does not throw when fetch returns non-OK', async () => {
-    // APKPure and the APKMirror API both answer HTTP 500; the injected
-    // APKMirror HTML resolver is the last source and wins. No source
-    // may throw out of the loop.
+    // Both APKPure and APKMirror API return HTTP 500; injected HTML resolver wins.
     global.fetch = jest.fn(() => Promise.resolve({
       ok: false,
       status: 500,
@@ -232,48 +249,32 @@ describe('parallelResolveSources', () => {
   });
 
   test('fast source wins while a lower-priority source hangs (no SOURCE_TIMEOUT wait)', async () => {
-    // The bug commit e7b… fixed: Promise.allSettled would have
-    // waited for apkmirror's hung SOURCE_TIMEOUT (60s) before
-    // returning apkeep's fast result. The new priority-first shape
-    // returns apkeep's URL the instant it resolves, abandoning
-    // apkmirror before its timeout fires.
-    //
-    // We inject every source's resolver — the default apkeep
-    // resolver hits APKPure's protobuf endpoint via fetch, so we'd
-    // otherwise hang on the fetch hang-forever stub below.
-    const hangingPromise = new Promise(() => {}); // never settles
+    // High-priority `apkmirror-api` resolves immediately while lower-priority
+    // `apkmirror` and `apkeep` hang forever.
+    const hangingPromise = new Promise(() => {});
     const apkmirrorImpl = jest.fn(() => hangingPromise);
-    const apkmirrorApiImpl = jest.fn(() => hangingPromise);
+    const apkeepImpl = jest.fn(() => hangingPromise);
     global.fetch = jest.fn(() => hangingPromise);
 
     const start = Date.now();
     const result = await parallelResolveSources(PKG, VER, {
       execFileImpl: execFile,
       sourceResolvers: {
-        apkeep: async () => ({ url: 'https://apkeep-fast.example/foo.apk', source: 'apkeep' }),
+        apkmirrorApi: async () => ({ url: 'https://apkmirror-api-fast.example/foo.apk', source: 'apkmirror-api' }),
         apkmirror: apkmirrorImpl,
-        apkmirrorApi: apkmirrorApiImpl,
+        apkeep: apkeepImpl,
       },
     });
     const elapsed = Date.now() - start;
 
-    expect(result.source).toBe('apkeep');
-    // Comfortably under SOURCE_TIMEOUT (60_000 ms); the injected
-    // apkeep resolver returns immediately.
+    expect(result.source).toBe('apkmirror-api');
     expect(elapsed).toBeLessThan(10_000);
-    // Apkmirror-api's fetch never ran (apkeep won first).
     expect(global.fetch).not.toHaveBeenCalled();
-    // The hung apkmirror resolver never settled — that's fine, we
-    // abandoned it. The test just ensures we didn't wait for it.
     expect(apkmirrorImpl).toHaveBeenCalledTimes(1);
+    expect(apkeepImpl).toHaveBeenCalledTimes(1);
   });
 
   test('all sources fail (the priority-ordered fall-through path)', async () => {
-    // Every source rejects. The new code must iterate all three,
-    // log each failure, and then throw "All sources failed". Unlike
-    // the prior allSettled shape, this awaits each in order — but
-    // because the rejected promises are caught into sentinels, no
-    // unhandled rejection escapes.
     global.fetch = jest.fn(() => Promise.reject(new Error('api down')));
 
     await expect(parallelResolveSources(PKG, VER, {
@@ -285,24 +286,25 @@ describe('parallelResolveSources', () => {
   });
 
   test('a slow high-priority source beats a fast low-priority one', async () => {
-    // Priority order matters: even though apkmirror-api (index 1)
-    // resolves at once with a valid URL, the function must wait for the
-    // slower apkeep (index 0) and return apkeep's URL when it settles.
-    // This is the explicit design choice documented in the
-    // parallelResolveSources header comment.
-    const apkeepUrl = 'https://example.invalid/apkpure/slow.xapk';
+    // Even though `apkeep` resolves immediately, `apkmirror-api` (index 0)
+    // is higher priority, so parallelResolveSources waits for it and returns it.
+    const apiUrl = 'https://example.invalid/apkmirror/slow.apk';
     const result = await parallelResolveSources(PKG, VER, {
       execFileImpl: execFile,
       sourceResolvers: {
-        apkeep: () => new Promise((resolve) => setTimeout(() => resolve({ url: apkeepUrl, source: 'apkeep' }), 200)),
-        apkmirrorApi: async () => ({ url: 'https://apkmirror-api-fast.example/foo.apk', source: 'apkmirror-api' }),
-        apkmirror: () => new Promise(() => {}), // never settles
+        apkmirrorApi: () => new Promise((resolve) => setTimeout(() => resolve({ url: apiUrl, source: 'apkmirror-api' }), 200)),
+        apkmirror: () => new Promise(() => {}),
+        apkeep: async () => ({ url: 'https://apkeep-fast.example/foo.xapk', source: 'apkeep' }),
       },
     });
 
-    expect(result).toEqual({ url: apkeepUrl, source: 'apkeep' });
+    expect(result).toEqual({ url: apiUrl, source: 'apkmirror-api' });
   });
 });
+
+// ---------------------------------------------------------------------------
+// Suite 2: download() Fallback Chain
+// ---------------------------------------------------------------------------
 
 describe('download() fallback chain', () => {
   const PKG = 'com.google.android.youtube';
@@ -317,6 +319,7 @@ describe('download() fallback chain', () => {
     process.env.URL_CACHE_DIR = path.join(homeDir, 'urls');
     delete global.fetch;
   });
+
   afterEach(() => {
     try { fs.rmSync(apksDir, { recursive: true, force: true }); } catch { /* ignore */ }
     delete process.env.URL_CACHE_DIR;
@@ -324,7 +327,6 @@ describe('download() fallback chain', () => {
   });
 
   test('cache hit short-circuits the rest', async () => {
-    // Seed the URL cache so getCachedUrl returns a hit.
     const cacheDir = path.join(process.env.URL_CACHE_DIR, PKG);
     fs.mkdirSync(cacheDir, { recursive: true });
     fs.writeFileSync(
@@ -337,18 +339,8 @@ describe('download() fallback chain', () => {
       }),
     );
 
-    // verifyUrl is HEAD-based; make it return true (url is "valid").
-    // verifyUrl now requires protocol=https: (CodeQL file-access-to-http
-    // sanitisation — see comment in verifyUrl's body). The URL above is
-    // already https so this stub still approves it; only file:// would
-    // be rejected now.
     global.fetch = jest.fn(() => Promise.resolve({ ok: true, status: 200 }));
 
-    // downloadWithUrl shells out to curl with the cached URL. The
-    // contract under test is "cache hit short-circuits the rest", not
-    // curl semantics — replace the spawnImpl with a shim that copies
-    // the placeholder to the expected target so the test doesn't
-    // depend on real network egress or curl's file:// support.
     const cachedFixture = path.join(fixtureRoot, 'apk-metadata', 'placeholder.apk');
     const target = path.join(apksDir, `${PKG}_${VER}.apk`);
     const resultOfCopy = childProcess.spawnSync('cp', [cachedFixture, target], { encoding: 'utf8' });
@@ -361,13 +353,8 @@ describe('download() fallback chain', () => {
       execFileSyncImpl: execFileSync,
     });
     expect(result.success).toBe(true);
-    // A real spawn was called exactly once (cache-hit download), not for
-    // any other path.
     expect(cachedSpawn).toHaveBeenCalledTimes(1);
-    // apkeep / apkmirror-api / parallel resolve must NOT have been tried.
     expect(execFile).not.toHaveBeenCalled();
-    // fetch was used for verifyUrl HEAD only (one call); the parallel
-    // resolve's apkmirror-api fetch must NOT have been triggered.
     expect(global.fetch.mock.calls.length).toBe(1);
   });
 
@@ -375,10 +362,30 @@ describe('download() fallback chain', () => {
     const { EventEmitter } = require('node:events');
     const toolsDir = tmpDir();
     process.env.TOOLS_DIR = toolsDir;
-    fs.writeFileSync(path.join(toolsDir, 'patches-list.json'), JSON.stringify({ patches: [{ compatiblePackages: [{ packageName: PKG, targets: [{ version: VER, versionCodes: { ARM64_V8A: 7 } }] }] }] }));
+    fs.writeFileSync(
+      path.join(toolsDir, 'patches-list.json'),
+      JSON.stringify({
+        patches: [{
+          compatiblePackages: [{
+            packageName: PKG,
+            targets: [{ version: VER, versionCodes: { ARM64_V8A: 7 } }],
+          }],
+        }],
+      }),
+    );
+
     const cacheDir = path.join(process.env.URL_CACHE_DIR, PKG);
     fs.mkdirSync(cacheDir, { recursive: true });
-    fs.writeFileSync(path.join(cacheDir, `${VER}.json`), JSON.stringify({ url: fixtureUrl('placeholder.apk'), source: 'cached-source', downloads: 0, lastWorkingAt: '2025-01-01T00:00:00Z' }));
+    fs.writeFileSync(
+      path.join(cacheDir, `${VER}.json`),
+      JSON.stringify({
+        url: fixtureUrl('placeholder.apk'),
+        source: 'cached-source',
+        downloads: 0,
+        lastWorkingAt: '2025-01-01T00:00:00Z',
+      }),
+    );
+
     global.fetch = jest.fn(() => Promise.resolve({ ok: true, status: 200 }));
     const spawnImpl = jest.fn((_cmd, args, options) => {
       const child = new EventEmitter();
@@ -387,14 +394,22 @@ describe('download() fallback chain', () => {
         options.signal.addEventListener('abort', () => child.emit('error', options.signal.reason));
       } else {
         setImmediate(() => {
-          fs.writeFileSync(options.stdio[1], fs.readFileSync(path.join(fixtureRoot, 'apk-metadata', 'placeholder.apk')));
+          fs.writeFileSync(
+            options.stdio[1],
+            fs.readFileSync(path.join(fixtureRoot, 'apk-metadata', 'placeholder.apk')),
+          );
           child.emit('close', 0);
         });
       }
       return child;
     });
+
     try {
-      const result = await download(PKG, VER, apksDir, { spawnImpl, execFileSyncImpl: execFileSync, apkpureExactBudgetMs: 20 });
+      const result = await download(PKG, VER, apksDir, {
+        spawnImpl,
+        execFileSyncImpl: execFileSync,
+        apkpureExactBudgetMs: 20,
+      });
       expect(result.success).toBe(true);
       expect(spawnImpl.mock.calls.map(([, args]) => args.at(-1))).toEqual([
         `https://d.apkpure.com/b/XAPK/${PKG}?versionCode=7`,
@@ -407,26 +422,17 @@ describe('download() fallback chain', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// Suite 3: resolveApkeepVariant (arm64-v8a selection)
+// ---------------------------------------------------------------------------
+
 describe('resolveApkeepVariant (arm64-v8a pick)', () => {
-  // The custom resolver hits APKPure's protobuf endpoint and parses
-  // every XAPK URL for the requested version. Three variants per
-  // version are returned: universal (largest), armeabi-v7a (middle),
-  // arm64-v8a (smallest). The resolver picks the smallest — that's
-  // the arm64-v8a split, which is what the user wants so the
-  // post-merge ABI guardrail in download-supported-apk.js passes.
   const PKG = 'com.sofascore.results';
   const VER = '26.07.27';
 
-  // Build a fake APKPure protobuf response. APKPure's URL structure
-  // nests the version inside the `c` query param as base64-encoded
-  // URL-encoded params. Each URL here shares the same outer shell but
-  // has a different `c` value encoding the variant's size.
-  // The 3 sizes match what sofascore@26.07.27 actually returns on
-  // APKPure's server (verified by greping the real response).
   const FAKE_URL_UNIV = 'https://download.pureapk.com/b/XAPK/Y29tLnNvZmFzY29yZS5yZXN1bHRzXzI2MDcyNzAwMl9BQT?_fn=other&as=other&c=1|SPORTS|ZGV2PVNvZmFzY29yZSZ0PXh4YXBrJnM9OTMwNDQwNjImdm49MjYuMDcuMjcmdmM9MjYwNzI3MDAy';
   const FAKE_URL_ARM64 = 'https://download.pureapk.com/b/XAPK/Y29tLnNvZmFzY29yZS5yZXN1bHRzXzI2MDcyNzAwMl9BQT?_fn=other&as=other&c=1|SPORTS|ZGV2PVNvZmFzY29yZSZ0PXh4YXBrJnM9NTczMDI2NDImdm49MjYuMDcuMjcmdmM9MjYwNzI3MDAy';
-  const FAKE_URL_V7A   = 'https://download.pureapk.com/b/XAPK/Y29tLnNvZmFzY29yZS5yZXN1bHRzXzI2MDcyNzAwMl9BQT?_fn=other&as=other&c=1|SPORTS|ZGV2PVNvZmFzY29yZSZ0PXh4YXBrJnM9ODkyMTg2NDcmdm49MjYwNzI3MDAy';
-  // Different version — must be filtered out by the `vn` match.
+  const FAKE_URL_V7A = 'https://download.pureapk.com/b/XAPK/Y29tLnNvZmFzY29yZS5yZXN1bHRzXzI2MDcyNzAwMl9BQT?_fn=other&as=other&c=1|SPORTS|ZGV2PVNvZmFzY29yZSZ0PXh4YXBrJnM9ODkyMTg2NDcmdm49MjYwNzI3MDAy';
   const FAKE_URL_OTHER = 'https://download.pureapk.com/b/XAPK/OTHER?_fn=other&as=other&c=1|SPORTS|ZGV2PVNvZmFzY29yZSZ0PXh4YXBrJnM9MTAwMCZ2bj05OS45OS45OSZ2Yz05OTk5OTk5OTk=';
 
   const FAKE_BODY = [
@@ -444,18 +450,10 @@ describe('resolveApkeepVariant (arm64-v8a pick)', () => {
 
   test('returns the smallest variant URL (arm64-v8a by size ordering)', async () => {
     global.fetch = jest.fn(() =>
-      Promise.resolve({
-        ok: true,
-        text: () => Promise.resolve(FAKE_BODY),
-      }),
+      Promise.resolve({ ok: true, text: () => Promise.resolve(FAKE_BODY) }),
     );
 
     const variantUrl = await resolveApkeepVariant(PKG, VER);
-
-    // The arm64-v8a fixture URL is the smallest of the three (size 57302642).
-    // We assert exact equality rather than substring matching because the
-    // `s=` and `vn=` markers are base64-encoded inside the `c` query
-    // param — they're not visible as plain substrings on the URL.
     expect(variantUrl).toBe(FAKE_URL_ARM64);
   });
 
@@ -469,8 +467,6 @@ describe('resolveApkeepVariant (arm64-v8a pick)', () => {
     expect(global.fetch).toHaveBeenCalledTimes(1);
     const [calledUrl, calledInit] = global.fetch.mock.calls[0];
     expect(calledUrl).toBe(`https://api.pureapk.com/m/v3/cms/app_version?hl=en-US&package_name=${PKG}`);
-    // The headers must identify us as a real browser; APKPure's edge
-    // returns 403/empty for anything missing the x-cv/x-sv/x-gp trio.
     expect(calledInit.headers['x-cv']).toBe('3172501');
     expect(calledInit.headers['x-sv']).toBe('29');
     expect(calledInit.headers['x-gp']).toBe('1');
@@ -478,10 +474,7 @@ describe('resolveApkeepVariant (arm64-v8a pick)', () => {
 
   test('throws when APKPure returns no XAPK URLs for the requested version', async () => {
     global.fetch = jest.fn(() =>
-      Promise.resolve({
-        ok: true,
-        text: () => Promise.resolve('no urls here'),
-      }),
+      Promise.resolve({ ok: true, text: () => Promise.resolve('no urls here') }),
     );
 
     await expect(resolveApkeepVariant(PKG, VER)).rejects.toThrow(/No APKPure XAPK URLs/);
@@ -503,9 +496,6 @@ describe('resolveApkeepVariant (arm64-v8a pick)', () => {
     const result = await resolveApkeep(PKG, VER);
     expect(result.source).toBe('apkeep');
     expect(result.url).toBe(FAKE_URL_ARM64);
-    // The apkeep binary must NOT have been called — the custom resolver
-    // succeeded so the fallback path stays dormant. Saves a real
-    // apkeep invocation per build.
     expect(execFile).not.toHaveBeenCalled();
   });
 
@@ -514,7 +504,6 @@ describe('resolveApkeepVariant (arm64-v8a pick)', () => {
 
     await expect(resolveApkeep(PKG, VER, { execFileImpl: execFile }))
       .rejects.toThrow(/apkeep resolver failed: .*network down/);
-    // The apkeep binary only downloads; it must not be run just to build a URL.
     expect(execFile).not.toHaveBeenCalled();
   });
 });
