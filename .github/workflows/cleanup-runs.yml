@@ -1,0 +1,52 @@
+name: Cleanup workflow runs
+
+on:
+  # Run every Sunday at 06:00 UTC (11:30 AM IST).
+  schedule:
+    - cron: '0 6 * * 0'
+  # Also allow running manually from the Actions tab.
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Delete old workflow runs (keep 2 latest passed per workflow)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEEP_SUCCESS: '2'
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+
+          # Loop through every workflow in the repo so future workflows are covered too.
+          gh api "repos/${GH_REPO}/actions/workflows" --paginate --jq '.workflows[].id' |
+          while read -r wf_id; do
+            [ -n "$wf_id" ] || continue
+
+            # Fetch all completed runs for this workflow, newest first.
+            # Keep the newest KEEP_SUCCESS runs whose conclusion is "success".
+            delete_ids=$(
+              gh api "repos/${GH_REPO}/actions/workflows/${wf_id}/runs?status=completed&per_page=100" --paginate \
+                | jq -s --argjson keep "$KEEP_SUCCESS" --argjson self "$CURRENT_RUN_ID" '
+                    [.[].workflow_runs[] | select(.id != $self)]
+                    | sort_by(.created_at) | reverse
+                    | ([.[] | select(.conclusion == "success")][:$keep] | map(.id)) as $keep_ids
+                    | .[]
+                    | select(.id as $id | ($keep_ids | index($id)) == null)
+                    | .id
+                  '
+            )
+
+            # Delete each non-kept completed run for this workflow.
+            while read -r run_id; do
+              [ -n "$run_id" ] || continue
+              echo "Deleting run ${run_id} (workflow ${wf_id})"
+              gh api -X DELETE "repos/${GH_REPO}/actions/runs/${run_id}"
+            done <<< "$delete_ids"
+          done
