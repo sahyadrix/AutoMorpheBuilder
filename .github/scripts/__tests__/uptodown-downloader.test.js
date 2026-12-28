@@ -1,5 +1,18 @@
 'use strict';
 
+/**
+ * @file uptodown-downloader.test.js
+ * @description
+ * Unit tests for `.github/scripts/uptodown-downloader.js`.
+ * Covers config lookup (`getUptodownUrl`), direct HTML resolution,
+ * mocked Cloudflare solver fallback, missing-version error handling,
+ * and an isolated smoke check exercising the real `cf_get.js` integration.
+ */
+
+// ---------------------------------------------------------------------------
+// Module Mocks (for isolated unit tests)
+// ---------------------------------------------------------------------------
+
 jest.mock('../../../src/download/config', () => ({
   loadConfig: jest.fn(),
 }));
@@ -14,7 +27,35 @@ const { loadConfig } = require('../../../src/download/config');
 const { isChallenge, fetchFromSolverHtml } = require('../cf_get');
 const { getUptodownUrl, resolveUptodownUrl } = require('../uptodown-downloader');
 
+// ---------------------------------------------------------------------------
+// Shared Constants & Helpers
+// ---------------------------------------------------------------------------
+
+/** @constant {string} Default app package used across test cases. */
+const TEST_PACKAGE_ID = 'com.example.app';
+
+/** @constant {string} Default Uptodown base URL used across test cases. */
+const TEST_BASE_URL = 'https://example-app.en.uptodown.com/android';
+
+/**
+ * Stub `loadConfig` to return a single configured Uptodown entry.
+ *
+ * @param {string} [uptodownUrl=TEST_BASE_URL]
+ */
+function mockConfiguredApp(uptodownUrl = TEST_BASE_URL) {
+  loadConfig.mockReturnValue({
+    patch_repos: {
+      [TEST_PACKAGE_ID]: { uptodown_url: uptodownUrl },
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Unit Tests (Mocked cf_get.js)
+// ---------------------------------------------------------------------------
+
 describe('uptodown-downloader', () => {
+  /** @type {typeof global.fetch} */
   const originalFetch = global.fetch;
 
   beforeEach(() => {
@@ -27,35 +68,29 @@ describe('uptodown-downloader', () => {
     global.fetch = originalFetch;
   });
 
+  // -------------------------------------------------------------------------
+  // Config Lookup (`getUptodownUrl`)
+  // -------------------------------------------------------------------------
+
   test('getUptodownUrl returns null when not configured', () => {
     loadConfig.mockReturnValue({ patch_repos: {} });
-    expect(getUptodownUrl('com.example.app')).toBeNull();
+    expect(getUptodownUrl(TEST_PACKAGE_ID)).toBeNull();
   });
 
   test('getUptodownUrl returns configured uptodown_url', () => {
-    loadConfig.mockReturnValue({
-      patch_repos: {
-        'com.example.app': {
-          uptodown_url: 'https://example-app.en.uptodown.com/android',
-        },
-      },
-    });
-    expect(getUptodownUrl('com.example.app')).toBe(
-      'https://example-app.en.uptodown.com/android',
-    );
+    mockConfiguredApp();
+    expect(getUptodownUrl(TEST_PACKAGE_ID)).toBe(TEST_BASE_URL);
   });
 
+  // -------------------------------------------------------------------------
+  // Resolution & Fallback (`resolveUptodownUrl`)
+  // -------------------------------------------------------------------------
+
   test('resolveUptodownUrl resolves download URL via direct fetch', async () => {
-    loadConfig.mockReturnValue({
-      patch_repos: {
-        'com.example.app': {
-          uptodown_url: 'https://example-app.en.uptodown.com/android',
-        },
-      },
-    });
+    mockConfiguredApp();
 
     const versionsHtml = `
-      <div data-url="https://example-app.en.uptodown.com/android/download/12345">
+      <div data-url="${TEST_BASE_URL}/download/12345">
         <span class="version">1.2.3</span>
       </div>
     `;
@@ -77,7 +112,7 @@ describe('uptodown-downloader', () => {
         text: async () => downloadPageHtml,
       });
 
-    const result = await resolveUptodownUrl('com.example.app', '1.2.3');
+    const result = await resolveUptodownUrl(TEST_PACKAGE_ID, '1.2.3');
     expect(result).toEqual({
       url: 'https://dw.uptodown.net/dwn/abc123token',
       source: 'uptodown',
@@ -86,14 +121,7 @@ describe('uptodown-downloader', () => {
   });
 
   test('resolveUptodownUrl falls back to cf-solver on challenge', async () => {
-    loadConfig.mockReturnValue({
-      patch_repos: {
-        'com.example.app': {
-          uptodown_url: 'https://example-app.en.uptodown.com/android',
-        },
-      },
-    });
-
+    mockConfiguredApp();
     isChallenge.mockReturnValueOnce(true).mockReturnValueOnce(false);
 
     global.fetch
@@ -112,13 +140,11 @@ describe('uptodown-downloader', () => {
       });
 
     fetchFromSolverHtml.mockResolvedValueOnce({
-      html: '<a href="https://example-app.en.uptodown.com/android/download/999">1.2.3</a>',
+      html: `<a href="${TEST_BASE_URL}/download/999">1.2.3</a>`,
     });
 
-    const result = await resolveUptodownUrl('com.example.app', '1.2.3');
-    expect(fetchFromSolverHtml).toHaveBeenCalledWith(
-      'https://example-app.en.uptodown.com/android/versions',
-    );
+    const result = await resolveUptodownUrl(TEST_PACKAGE_ID, '1.2.3');
+    expect(fetchFromSolverHtml).toHaveBeenCalledWith(`${TEST_BASE_URL}/versions`);
     expect(result).toEqual({
       url: 'https://dw.uptodown.net/dwn/direct-token',
       source: 'uptodown',
@@ -126,23 +152,91 @@ describe('uptodown-downloader', () => {
   });
 
   test('resolveUptodownUrl throws when version is missing', async () => {
-    loadConfig.mockReturnValue({
-      patch_repos: {
-        'com.example.app': {
-          uptodown_url: 'https://example-app.en.uptodown.com/android',
-        },
-      },
-    });
+    mockConfiguredApp();
 
     global.fetch.mockResolvedValueOnce({
       ok: true,
       status: 200,
       headers: new Map(),
-      text: async () => '<div data-url="https://example-app.en.uptodown.com/android/download/1"><span class="version">9.9.9</span></div>',
+      text: async () =>
+        `<div data-url="${TEST_BASE_URL}/download/1"><span class="version">9.9.9</span></div>`,
     });
 
-    await expect(resolveUptodownUrl('com.example.app', '1.2.3')).rejects.toThrow(
+    await expect(resolveUptodownUrl(TEST_PACKAGE_ID, '1.2.3')).rejects.toThrow(
       /Version 1\.2\.3 not found/,
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Smoke Check: Real cf_get.js Integration (Unmocked)
+// ---------------------------------------------------------------------------
+
+describe('uptodown-downloader (real cf_get integration)', () => {
+  /** @type {typeof global.fetch} */
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    jest.restoreAllMocks();
+  });
+
+  test('falls back to cf-solver /html using the real cf_get.isChallenge()', async () => {
+    const requestedUrls = [];
+
+    // Stub global.fetch so the direct request hits a Cloudflare challenge
+    // and the solver /html endpoint returns usable Uptodown HTML.
+    global.fetch = jest.fn(async (rawUrl) => {
+      const url = String(rawUrl);
+      requestedUrls.push(url);
+
+      // 1. Solver /html endpoint (invoked by real cf_get.fetchFromSolverHtml)
+      if (url.includes('/html?')) {
+        const target = new URL(url).searchParams.get('url') || '';
+        const html = target.endsWith('/versions')
+          ? `<div data-url="${TEST_BASE_URL}/download/12345"><span class="version">1.2.3</span></div>`
+          : '<button id="detail-download-button" data-url="abc123token">Download</button>';
+
+        return new Response(html, {
+          status: 200,
+          headers: {
+            'content-type': 'text/html; charset=utf-8',
+            'x-cf-bypasser-final-url': target,
+          },
+        });
+      }
+
+      // 2. Direct Uptodown request returns a Cloudflare challenge page
+      return new Response('<html><title>Just a moment...</title></html>', {
+        status: 403,
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cf-mitigated': 'challenge',
+        },
+      });
+    });
+
+    // Load uptodown-downloader with the real cf_get module (unmocked) in isolation.
+    let realResolveUptodownUrl;
+    jest.isolateModules(() => {
+      jest.unmock('../cf_get');
+      const { loadConfig: isolatedLoadConfig } = require('../../../src/download/config');
+      isolatedLoadConfig.mockReturnValue({
+        patch_repos: {
+          [TEST_PACKAGE_ID]: { uptodown_url: TEST_BASE_URL },
+        },
+      });
+      ({ resolveUptodownUrl: realResolveUptodownUrl } = require('../uptodown-downloader'));
+    });
+
+    const result = await realResolveUptodownUrl(TEST_PACKAGE_ID, '1.2.3');
+    expect(result).toEqual({
+      url: 'https://dw.uptodown.net/dwn/abc123token',
+      source: 'uptodown',
+    });
+
+    // Verify both the direct request and the solver /html fallback were hit.
+    expect(requestedUrls.some((u) => u.includes('/versions'))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes('/html?'))).toBe(true);
   });
 });
