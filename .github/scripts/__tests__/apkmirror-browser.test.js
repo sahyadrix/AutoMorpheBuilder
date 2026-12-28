@@ -119,7 +119,7 @@ describe('apkmirror-browser', () => {
     );
     expect(browser.newContext.mock.calls[0][0].userAgent).toContain('Chrome/151.0.0.0');
     expect(browser.newContext.mock.calls[0][0].userAgent).not.toMatch(/Firefox|HeadlessChrome/);
-    expect(page.goto).toHaveBeenCalledWith('[https://www.apkmirror.com/](https://www.apkmirror.com/)', expect.any(Object));
+    expect(page.goto).toHaveBeenCalledWith('https://www.apkmirror.com/', expect.any(Object));
     expect(session.page).toBe(page);
   });
 
@@ -131,13 +131,13 @@ describe('apkmirror-browser', () => {
     };
 
     await expect(
-      navigateApkmirror(page, '[https://www.apkmirror.com/apk/test/](https://www.apkmirror.com/apk/test/)'),
+      navigateApkmirror(page, 'https://www.apkmirror.com/apk/test/'),
     ).rejects.toThrow(/Cloudflare.*403/);
     expect(page.goto).toHaveBeenCalledTimes(2);
   });
 
   test('rejects off-site and credential-bearing navigation', async () => {
-    for (const url of ['[https://evil.example/](https://evil.example/)', '[https://user:pass@www.apkmirror.com/](https://user:pass@www.apkmirror.com/)']) {
+    for (const url of ['https://evil.example/', 'https://user:pass@www.apkmirror.com/']) {
       await expect(navigateApkmirror({}, url)).rejects.toThrow(/APKMirror URL/);
     }
   });
@@ -161,7 +161,7 @@ describe('apkmirror-browser', () => {
       }),
     );
 
-    await navigateApkmirror(page, '[https://www.apkmirror.com/](https://www.apkmirror.com/)');
+    await navigateApkmirror(page, 'https://www.apkmirror.com/');
     expect(page.goto).toHaveBeenCalledTimes(1);
     expect(page.listenerCount('response')).toBe(0);
   });
@@ -171,7 +171,7 @@ describe('apkmirror-browser', () => {
     async (status) => {
       const page = respondingPage(status);
       await expect(
-        navigateApkmirror(page, '[https://www.apkmirror.com/](https://www.apkmirror.com/)'),
+        navigateApkmirror(page, 'https://www.apkmirror.com/'),
       ).rejects.toMatchObject({ status });
       expect(page.goto).toHaveBeenCalledTimes(1);
       expect(page.listenerCount('response')).toBe(0);
@@ -184,7 +184,7 @@ describe('apkmirror-browser', () => {
 
     const page = respondingPage(429, 'Just a moment');
     await expect(
-      navigateApkmirror(page, '[https://www.apkmirror.com/](https://www.apkmirror.com/)'),
+      navigateApkmirror(page, 'https://www.apkmirror.com/'),
     ).rejects.toMatchObject({ status: 429 });
     expect(withApkmirrorPacing).toHaveBeenCalled();
     expect(page.goto).toHaveBeenCalledTimes(1);
@@ -203,7 +203,7 @@ describe('apkmirror-browser', () => {
       );
 
       await expect(
-        navigateApkmirror(page, '[https://www.apkmirror.com/](https://www.apkmirror.com/)'),
+        navigateApkmirror(page, 'https://www.apkmirror.com/'),
       ).rejects.toMatchObject({ status: 403 });
       expect(page.listenerCount('response')).toBe(0);
     },
@@ -214,7 +214,7 @@ describe('apkmirror-browser', () => {
     page.goto.mockRejectedValue(new Error('offline fixture'));
 
     await expect(
-      navigateApkmirror(page, '[https://www.apkmirror.com/](https://www.apkmirror.com/)'),
+      navigateApkmirror(page, 'https://www.apkmirror.com/'),
     ).rejects.toThrow('offline fixture');
     expect(page.listenerCount('response')).toBe(0);
   });
@@ -256,7 +256,7 @@ describe('apkmirror-browser', () => {
       }
     });
 
-    await navigateApkmirror(page, '[https://www.apkmirror.com/](https://www.apkmirror.com/)');
+    await navigateApkmirror(page, 'https://www.apkmirror.com/');
     expect(page.goto).toHaveBeenCalledTimes(1);
   });
 
@@ -275,7 +275,7 @@ describe('apkmirror-browser', () => {
       });
 
       await expect(
-        navigateApkmirror(page, '[https://www.apkmirror.com/](https://www.apkmirror.com/)'),
+        navigateApkmirror(page, 'https://www.apkmirror.com/'),
       ).rejects.toMatchObject({ status: 429 });
       expect(cooldown).toHaveBeenCalledWith(value);
     },
@@ -335,7 +335,7 @@ describe('apkmirror-browser (real cf_get integration)', () => {
           status: 200,
           headers: {
             'content-type': 'text/html; charset=utf-8',
-            'x-cf-bypasser-final-url': '[https://www.apkmirror.com/apk/test/](https://www.apkmirror.com/apk/test/)',
+            'x-cf-bypasser-final-url': 'https://www.apkmirror.com/apk/test/',
           },
         });
       }
@@ -348,7 +348,7 @@ describe('apkmirror-browser (real cf_get integration)', () => {
     page.context = () => context;
     page.setContent = jest.fn(async () => {});
 
-    await navigateApkmirror(page, '[https://www.apkmirror.com/apk/test/](https://www.apkmirror.com/apk/test/)');
+    await navigateApkmirror(page, 'https://www.apkmirror.com/apk/test/');
 
     // Verify both solver endpoints were exercised through real cf_get.js
     expect(requestedUrls.some((u) => u.includes('/cookies?'))).toBe(true);
