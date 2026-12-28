@@ -2,61 +2,66 @@
 'use strict';
 
 /**
- * prune-old-releases.js
+ * @file prune-old-releases.js
+ * @description
+ * Prunes GitHub Releases after a successful build so each app retains only the
+ * N most recently built releases (default `KEEP_COUNT=2`). Older releases and
+ * their underlying git tags are deleted via `gh release delete --cleanup-tag`.
  *
- * After a successful build, prune GitHub Releases so each app keeps only
- * the N most recently built releases (default N=2). Older releases
- * and their underlying git tags are deleted via `gh release delete
- * --cleanup-tag`. Runs as the last step in the create-release job so a
- * fresh publish becomes the newest and the rest fall out of the
- * keep-window.
- *
- * Tag format reminder (matches create_release.sh):
+ * Tag format (matches `create_release.sh`):
  *   <name>-v<apk>-<patches>
- * e.g. youtube-v20.44.38-v1.24.0-dev.8
+ *   e.g. youtube-v20.44.38-v1.24.0-dev.8
  *
- * Matching strategy: for each app in config.json patch_repos, filter
- * releases whose tagName matches the literal-prefix regex
- *   ^<name>-v
- * The trailing `-v` is the separator between the app name and the APK
- * version, so an app named `youtube` cannot accidentally match a tag
- * starting with `youtube-music-…`. App names with special characters
- * are regex-escaped before constructing the pattern.
+ * Matching strategy:
+ *   For each app in `config.json` `patch_repos`, match tags against:
+ *     ^<escaped-name>-v[0-9]
+ *   The trailing `-v[0-9]` prevents `youtube` from matching `youtube-music-...`.
  *
- * Selection rule: for each app's matching releases, sort by when each was
- * last built, newest first, keep the first KEEP_COUNT, delete the rest.
- * A rebuild of the same version replaces the release's files in place, and
- * GitHub keeps its first publishedAt, so the last build is read from
- * build-inputs.json (uploaded last), or else the newest file, or else
- * publishedAt. Ties break on tagName descending so the deletion order is
- * deterministic.
- *
- * Idempotent: re-running with the same release list and keep-count is a
- * no-op. A missing tag (already deleted by another run) is logged as
- * a warning rather than failing the step.
+ * Selection rule:
+ *   Sort matching releases by `lastBuilt()` newest-first (`build-inputs.json`
+ *   upload time, else newest asset, else `publishedAt`), breaking ties on
+ *   `tagName` descending for determinism. Keep the first `KEEP_COUNT` and
+ *   delete the remainder oldest-first.
  *
  * Environment:
- *   CONFIG_FILE   optional  default ./config.json
- *   KEEP_COUNT    optional  default 2; non-negative integer
- *   GH_TOKEN      required  the workflow's GITHUB_TOKEN
- *
- * Outputs:
- *   none (writes only via `gh release delete`).
+ *   CONFIG_FILE      optional  default `./config.json`
+ *   KEEP_COUNT       optional  default `2`; non-negative integer
+ *   DELETE_PACING_MS optional  default `500`; delay (ms) between deletions
+ *   GH_TOKEN         required  the workflow's `GITHUB_TOKEN`
  */
 
 const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
 
+// ---------------------------------------------------------------------------
+// Configuration
+// ---------------------------------------------------------------------------
+
+/** @constant {string} Path to config.json. */
 const CONFIG_FILE = process.env.CONFIG_FILE || './config.json';
+
+/** @constant {string} Raw KEEP_COUNT environment value. */
 const RAW_KEEP_COUNT = process.env.KEEP_COUNT || '2';
+
+/** @constant {number} Delay (ms) between consecutive `gh release delete` calls. */
+const DELETE_PACING_MS = Math.max(0, parseInt(process.env.DELETE_PACING_MS || '500', 10) || 0);
+
+/** @constant {string} GitHub token for `gh` CLI authentication. */
 const GH_TOKEN = process.env.GH_TOKEN || '';
 
+// ---------------------------------------------------------------------------
+// Selection Helpers (Pure)
+// ---------------------------------------------------------------------------
+
 /**
- * Pure: when a release was last built, as an RFC3339 string ('' if unknown).
- * A rebuild of the same version replaces the release's files but keeps its
- * first publishedAt. build-inputs.json is uploaded last, so a rebuild that
- * stopped part-way still counts from the build before it. A draft (no
- * publishedAt) stays the oldest, as before.
+ * Determine when a release was last built as an RFC3339 string (`''` if unknown).
+ *
+ * A rebuild of the same version replaces assets in place while keeping the
+ * original `publishedAt`. `build-inputs.json` is uploaded last, so it reflects
+ * the most recent completed build. Drafts (no `publishedAt`) sort oldest.
+ *
+ * @param {object} release
+ * @returns {string}
  */
 function lastBuilt(release) {
   const published = release.publishedAt || '';
@@ -68,57 +73,68 @@ function lastBuilt(release) {
 }
 
 /**
- * Pure: select which tags to delete for one app.
+ * Select which release tags to delete for a single app (oldest-first).
  *
- * releases   array of { tagName, publishedAt, assets?: [{ name, updatedAt }] }
- * appName    the app's short name from config.json patch_repos[*].name
- * keepCount  number of newest releases to retain
- *
- * Returns array of tagName strings to delete, oldest-first. Empty when
- * matching releases <= keepCount.
+ * @param {Array<{tagName: string, publishedAt?: string, assets?: Array<{name: string, updatedAt?: string}>}>} releases
+ * @param {string} appName Short app name from `config.json` `patch_repos[*].name`.
+ * @param {number} keepCount Number of newest releases to retain.
+ * @returns {string[]} Tag names to delete, ordered oldest-first.
  */
 function selectTagsToDelete(releases, appName, keepCount) {
-  // Escape regex metacharacters so a future app name containing `.`,
-  // `+`, etc. is matched literally and doesn't widen the prefix.
+  // Escape regex metacharacters so app names containing `.`, `+`, etc. match literally.
   const escaped = String(appName).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const prefix = new RegExp(`^${escaped}-v[0-9]`);
+
   const matches = releases
     .filter((r) => typeof r.tagName === 'string' && prefix.test(r.tagName))
-    // RFC3339 lexicographic sort = chronological sort. Falls back to
-    // tagName descending so two releases built in the same second
-    // get a deterministic order (cheaper than sorting on unstable
-    // keys).
+    // RFC3339 lexicographic order matches chronological order; break ties on tagName descending.
     .sort((a, b) => {
       const ta = lastBuilt(a);
       const tb = lastBuilt(b);
-      if (ta !== tb) return tb.localeCompare(ta); // newest first
+      if (ta !== tb) return tb.localeCompare(ta);
       return b.tagName.localeCompare(a.tagName);
     });
+
   if (matches.length <= keepCount) return [];
-  // Keep matches[0..keepCount-1]; delete the rest. Reverse so the
-  // caller deletes oldest-first (matches[keepCount] is the next-oldest).
   return matches.slice(keepCount).map((r) => r.tagName).reverse();
 }
 
+// ---------------------------------------------------------------------------
+// GitHub API Operations
+// ---------------------------------------------------------------------------
+
 /**
- * Fetch every release in the repo with its publish time and its files'
- * upload times (`gh release list` has no file times). One line of JSON per
- * release, every page.
+ * Fetch every release in the repository with its publish time and asset upload
+ * times (`gh release list` omits asset timestamps). Paginates automatically.
+ *
+ * @returns {Array<object>}
  */
 function listReleases() {
   const out = execFileSync(
     'gh',
-    ['api', '--paginate', 'repos/{owner}/{repo}/releases?per_page=100', '--jq',
-      '.[] | {tagName: .tag_name, publishedAt: .published_at, assets: [.assets[]? | {name, updatedAt: .updated_at}]} | tojson'],
+    [
+      'api', '--paginate', 'repos/{owner}/{repo}/releases?per_page=100',
+      '--jq',
+      '.[] | {tagName: .tag_name, publishedAt: .published_at, assets: [.assets[]? | {name, updatedAt: .updated_at}]} | tojson',
+    ],
     { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
   );
+
   try {
-    return out.split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line));
+    return out
+      .split('\n')
+      .filter((line) => line.trim())
+      .map((line) => JSON.parse(line));
   } catch (e) {
     throw new Error(`Failed to parse the release list from gh api: ${e.message}`, { cause: e });
   }
 }
 
+/**
+ * Delete a single GitHub Release and its underlying git tag.
+ *
+ * @param {string} tag
+ */
 function deleteRelease(tag) {
   execFileSync(
     'gh',
@@ -127,11 +143,27 @@ function deleteRelease(tag) {
   );
 }
 
+/**
+ * Synchronous sleep helper for pacing consecutive `gh release delete` calls.
+ *
+ * @param {number} ms
+ */
+function sleepSync(ms) {
+  if (ms <= 0) return;
+  const buf = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.wait(buf, 0, 0, ms);
+}
+
+// ---------------------------------------------------------------------------
+// Main Entrypoint
+// ---------------------------------------------------------------------------
+
 function main() {
   if (!GH_TOKEN) {
     console.error('::error::GH_TOKEN is required for GitHub API access.');
     process.exit(1);
   }
+
   const keepCount = parseInt(RAW_KEEP_COUNT, 10);
   if (!Number.isFinite(keepCount) || keepCount < 0) {
     console.error(`::error::KEEP_COUNT must be a non-negative integer; got ${RAW_KEEP_COUNT}`);
@@ -145,6 +177,7 @@ function main() {
     console.error(`::error::Failed to read ${CONFIG_FILE}: ${e.message}`);
     process.exit(1);
   }
+
   const apps = Object.entries(config.patch_repos || {});
   if (apps.length === 0) {
     console.error('::error::config.json patch_repos is empty; nothing to prune.');
@@ -155,9 +188,6 @@ function main() {
   try {
     releases = listReleases();
   } catch (e) {
-    // Hard gate: if we can't list releases, we can't prune them. Failing
-    // the step surfaces the issue in the workflow UI rather than letting
-    // releases accumulate silently past the keep-window.
     console.error(`::error::Failed to list releases: ${e.message}`);
     process.exit(1);
   }
@@ -166,16 +196,19 @@ function main() {
   for (const [, cfg] of apps) {
     const tags = selectTagsToDelete(releases, cfg.name, keepCount);
     if (tags.length === 0) continue;
+
     console.log(`[${cfg.name}] pruning ${tags.length} old release(s); keeping newest ${keepCount}.`);
     for (const tag of tags) {
+      if (totalDeleted > 0 && DELETE_PACING_MS > 0) {
+        sleepSync(DELETE_PACING_MS);
+      }
+
       try {
         deleteRelease(tag);
-        totalDeleted++;
+        totalDeleted += 1;
         console.log(`  ::notice::deleted ${tag}`);
       } catch (e) {
-        // A missing tag (race with another run, or a manual delete
-        // since the list call) surfaces as non-zero exit; log + continue
-        // rather than failing the build over a single stale tag.
+        // A missing tag (deleted concurrently or manually) should warn rather than fail the run.
         const stderr = (e.stderr || e.message || '').toString().trim();
         console.log(`  ::warning::could not delete ${tag}: ${stderr.split('\n')[0]}`);
       }
@@ -193,4 +226,10 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { lastBuilt, selectTagsToDelete, listReleases, deleteRelease, main };
+module.exports = {
+  lastBuilt,
+  selectTagsToDelete,
+  listReleases,
+  deleteRelease,
+  main,
+};
