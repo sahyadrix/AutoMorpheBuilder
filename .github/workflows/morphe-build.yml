@@ -50,7 +50,7 @@ jobs:
     if: github.event_name != 'schedule' || vars.DAILY_BUILDS != 'paused'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Sidecar container used to bypass Cloudflare challenges on APKMirror/Uptodown
+    # Sidecar container used to bypass Cloudflare challenges on APKMirror/Uptodown/APKCombo
     services:
       cf-solver:
         image: ghcr.io/sarperavci/cloudflarebypassforscraping:latest
@@ -277,22 +277,18 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # Job 3: build
-  # Matrix job (up to 4 apps in parallel). Downloads/restores each app's APK,
+  # Matrix job (up to 10 apps in parallel). Downloads/restores each app's APK,
   # captures unpinned signer fingerprints (TOFU), patches with morphe-desktop,
   # retries on a fresh download if a cached APK fails, and uploads artifacts.
+  #
+  # Note: `cf-solver` is started on demand below only when no local/cached APK
+  # is available, saving ~30-60s of Docker pull/startup overhead per cache hit.
   # ---------------------------------------------------------------------------
   build:
     needs: check-versions
     if: needs.check-versions.outputs.should-build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    services:
-      cf-solver:
-        image: ghcr.io/sarperavci/cloudflarebypassforscraping:latest
-        ports:
-          - 8000:8000
-        options: >-
-          --shm-size=1g
     permissions:
       contents: read
 
@@ -455,8 +451,12 @@ jobs:
           PLAYWRIGHT_CHROMIUM_DOWNLOAD_HOST: https://storage.googleapis.com/chrome-for-testing-public
         run: bash .github/scripts/pipeline/install_playwright.sh
 
-      - name: Wait for CF solver
+      # Start CF solver only when we actually need to hit external APK sources
+      - name: Start CF solver (on demand)
+        if: steps.local-apk.outputs.present != 'true'
         run: |
+          docker run -d --name cf-solver -p 8000:8000 --shm-size=1g \
+            ghcr.io/sarperavci/cloudflarebypassforscraping:latest
           for _ in $(seq 1 30); do
             if curl -sf http://localhost:8000/browsers >/dev/null 2>&1; then
               echo "CF solver is ready"
@@ -660,7 +660,8 @@ jobs:
       needs.check-versions.outputs.should-build == 'true' &&
       needs.build.result != 'cancelled'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Raised from 15 to 30 minutes to accommodate scaling to 50-100 apps.
+    timeout-minutes: 30
     environment: signing
     outputs:
       published-tags: ${{ steps.published.outputs.tags }}
