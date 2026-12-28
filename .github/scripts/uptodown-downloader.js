@@ -1,5 +1,14 @@
 'use strict';
 
+/**
+ * uptodown-downloader.js
+ *
+ * Resolves a direct download URL for a requested app version from Uptodown.
+ * Reads each app's `uptodown_url` from `config.json`, fetches pages directly
+ * first, and falls back to the local CF solver (`cf_get.fetchFromSolverHtml`)
+ * when challenged or unreachable.
+ */
+
 const htmlParser = require('../../src/download/html');
 const { loadConfig } = require('../../src/download/config');
 const {
@@ -8,12 +17,22 @@ const {
   getImpersonateTargets,
 } = require('./cf_get');
 
+// ---------------------------------------------------------------------------
+// Config Lookup
+// ---------------------------------------------------------------------------
+
+/** Return the configured Uptodown base URL for `packageId`, or `null`. */
 function getUptodownUrl(packageId) {
   const config = loadConfig();
   const buildId = process.env.APK_BUILD_ID || packageId;
   return config.patch_repos?.[buildId]?.uptodown_url || null;
 }
 
+// ---------------------------------------------------------------------------
+// HTTP Fetch with CF Solver Fallback
+// ---------------------------------------------------------------------------
+
+/** Fetch HTML directly; fall back to `fetchFromSolverHtml` on challenge/failure. */
 async function fetchHtml(url) {
   const ua = getImpersonateTargets()[0]?.userAgent
     || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -47,17 +66,24 @@ async function fetchHtml(url) {
   return html;
 }
 
+// ---------------------------------------------------------------------------
+// Version & Download URL Resolution
+// ---------------------------------------------------------------------------
+
+/** Resolve `{ url, source: 'uptodown' }` for the given package and version. */
 async function resolveUptodownUrl(packageId, version) {
   const baseUrl = getUptodownUrl(packageId);
   if (!baseUrl) {
     throw new Error(`No uptodown_url configured for ${packageId}`);
   }
 
+  // Step 1: Load the versions listing page.
   const versionsUrl = `${baseUrl.replace(/\/+$/, '')}/versions`;
   console.error(`[uptodown] Checking versions: ${versionsUrl}`);
   const versionsHtml = await fetchHtml(versionsUrl);
   const $v = htmlParser.load(versionsHtml);
 
+  // Step 2: Match the requested version (preferring `data-url` cards over links).
   let versionPageUrl = null;
   $v('[data-url]').each((_, el) => {
     const verText = $v(el).find('.version').first().text().trim() || $v(el).text();
@@ -87,6 +113,7 @@ async function resolveUptodownUrl(packageId, version) {
     throw new Error(`Version ${version} not found on Uptodown (${versionsUrl})`);
   }
 
+  // Step 3: Load the version detail page and extract the download token/URL.
   console.error(`[uptodown] Version page: ${versionPageUrl}`);
   const pageHtml = await fetchHtml(versionPageUrl);
   const $p = htmlParser.load(pageHtml);
