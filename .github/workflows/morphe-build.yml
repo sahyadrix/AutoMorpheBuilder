@@ -609,7 +609,9 @@ jobs:
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
         run: bash .github/scripts/pipeline/retry_fresh_original.sh
 
-      # Saves newly downloaded/refreshed APKs to GitHub Actions cache for future runs
+      # Saves the current version's APK to GitHub Actions cache when newly downloaded or refreshed.
+      # Older cached versions for the same app are pruned in `create-release` below so `build`
+      # keeps least-privilege `contents: read` permissions and every app retains 1 cached version.
       - name: Save APK cache for ${{ matrix.appId }}
         if: ${{ !cancelled() && (steps.getapk.outputs.source == 'download' || steps.getapk.outputs.source == 'preloaded' || steps.retry.outputs.fresh == 'true') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -662,7 +664,7 @@ jobs:
   # Job 4: create-release
   # Publishes already-signed patched APKs as GitHub Releases, prunes old
   # releases, commits any new TOFU signers back to main, cleans up temporary
-  # artifacts, and refreshes Obtainium links in README.md on forks.
+  # artifacts and stale APK caches, and refreshes Obtainium links on forks.
   # ---------------------------------------------------------------------------
   create-release:
     needs: [check-versions, build]
@@ -768,6 +770,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/pipeline/delete_run_artifacts.sh
+
+      # Keep only the single newest `apk-<appId>-*` cache entry per app so older
+      # versions (e.g. after a patch repo version bump) are deleted automatically
+      # and shared caches (Playwright, apkeep, .mpp, apk-urls) stay protected.
+      - name: Prune stale APK caches (keep 1 per app)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh cache list --json id,key,lastAccessedAt --limit 500 \
+            | jq -r '
+                map(select(.key | startswith("apk-")))
+                | group_by(.key | split("-")[1])
+                | map(sort_by(.lastAccessedAt) | reverse | .[1:][])
+                | .[].id
+              ' \
+            | while read -r id; do
+                [ -n "$id" ] || continue
+                gh cache delete "$id" || true
+              done
 
       - name: Refresh Obtainium links on the fork
         if: >-
