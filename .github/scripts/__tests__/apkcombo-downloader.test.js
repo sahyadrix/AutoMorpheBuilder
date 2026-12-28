@@ -75,6 +75,10 @@ describe('apkcombo-downloader', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    // Reset queued mockReturnValueOnce overrides so challenge state cannot leak
+    // across tests (e.g. from the fallback test into missing-version tests).
+    isChallenge.mockReset().mockReturnValue(false);
+    fetchFromSolverHtml.mockReset();
     delete process.env.APK_BUILD_ID;
     loadConfig.mockReturnValue({ patch_repos: {} });
     global.fetch = jest.fn();
