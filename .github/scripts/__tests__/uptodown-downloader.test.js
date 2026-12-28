@@ -50,6 +50,30 @@ function mockConfiguredApp(uptodownUrl = TEST_BASE_URL) {
   });
 }
 
+/**
+ * Build a minimal fetch-like response stub without relying on the global
+ * `Response` constructor (keeps ESLint `no-undef` happy on older envs).
+ *
+ * @param {string} bodyText
+ * @param {object} [opts]
+ * @param {number} [opts.status=200]
+ * @param {Record<string, string>} [opts.headers={}]
+ * @returns {object}
+ */
+function mockResponse(bodyText, { status = 200, headers = {} } = {}) {
+  const lower = Object.fromEntries(
+    Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]),
+  );
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: {
+      get: (name) => lower[String(name).toLowerCase()] || null,
+    },
+    text: async () => bodyText,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Unit Tests (Mocked cf_get.js)
 // ---------------------------------------------------------------------------
@@ -99,18 +123,8 @@ describe('uptodown-downloader', () => {
     `;
 
     global.fetch
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        headers: new Map(),
-        text: async () => versionsHtml,
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        headers: new Map(),
-        text: async () => downloadPageHtml,
-      });
+      .mockResolvedValueOnce(mockResponse(versionsHtml))
+      .mockResolvedValueOnce(mockResponse(downloadPageHtml));
 
     const result = await resolveUptodownUrl(TEST_PACKAGE_ID, '1.2.3');
     expect(result).toEqual({
@@ -125,19 +139,12 @@ describe('uptodown-downloader', () => {
     isChallenge.mockReturnValueOnce(true).mockReturnValueOnce(false);
 
     global.fetch
-      .mockResolvedValueOnce({
-        ok: false,
-        status: 403,
-        headers: new Map(),
-        text: async () => '<html>Just a moment...</html>',
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        headers: new Map(),
-        text: async () =>
+      .mockResolvedValueOnce(mockResponse('<html>Just a moment...</html>', { status: 403 }))
+      .mockResolvedValueOnce(
+        mockResponse(
           '<button id="detail-download-button" data-url="https://dw.uptodown.net/dwn/direct-token">Download</button>',
-      });
+        ),
+      );
 
     fetchFromSolverHtml.mockResolvedValueOnce({
       html: `<a href="${TEST_BASE_URL}/download/999">1.2.3</a>`,
@@ -154,13 +161,11 @@ describe('uptodown-downloader', () => {
   test('resolveUptodownUrl throws when version is missing', async () => {
     mockConfiguredApp();
 
-    global.fetch.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      headers: new Map(),
-      text: async () =>
+    global.fetch.mockResolvedValueOnce(
+      mockResponse(
         `<div data-url="${TEST_BASE_URL}/download/1"><span class="version">9.9.9</span></div>`,
-    });
+      ),
+    );
 
     await expect(resolveUptodownUrl(TEST_PACKAGE_ID, '1.2.3')).rejects.toThrow(
       /Version 1\.2\.3 not found/,
@@ -197,7 +202,7 @@ describe('uptodown-downloader (real cf_get integration)', () => {
           ? `<div data-url="${TEST_BASE_URL}/download/12345"><span class="version">1.2.3</span></div>`
           : '<button id="detail-download-button" data-url="abc123token">Download</button>';
 
-        return new Response(html, {
+        return mockResponse(html, {
           status: 200,
           headers: {
             'content-type': 'text/html; charset=utf-8',
@@ -207,7 +212,7 @@ describe('uptodown-downloader (real cf_get integration)', () => {
       }
 
       // 2. Direct Uptodown request returns a Cloudflare challenge page
-      return new Response('<html><title>Just a moment...</title></html>', {
+      return mockResponse('<html><title>Just a moment...</title></html>', {
         status: 403,
         headers: {
           'content-type': 'text/html; charset=utf-8',
