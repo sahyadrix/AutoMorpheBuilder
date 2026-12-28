@@ -16,7 +16,7 @@ on:
         default: ""
   # Automated run every 6 hours at :15 past the hour
   schedule:
-  - cron: "15 */6 * * *"
+  - cron: "15 */8 * * *"
 
 # Belt-and-braces guard: the `on:` block above does not include
 # `pull_request`, but if someone adds it later the explicit `if` makes
