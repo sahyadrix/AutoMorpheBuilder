@@ -279,7 +279,8 @@ jobs:
   # Job 3: build
   # Matrix job (up to 10 apps in parallel). Downloads/restores each app's APK,
   # captures unpinned signer fingerprints (TOFU), patches with morphe-desktop,
-  # retries on a fresh download if a cached APK fails, and uploads artifacts.
+  # retries on a fresh download if a cached APK fails, signs the patched APK
+  # in parallel (using the `signing` environment), and uploads artifacts.
   #
   # Note: `cf-solver` is started on demand below only when no local/cached APK
   # is available, saving ~30-60s of Docker pull/startup overhead per cache hit.
@@ -289,6 +290,7 @@ jobs:
     if: needs.check-versions.outputs.should-build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    environment: signing
     permissions:
       contents: read
 
@@ -316,7 +318,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Java (for morphe-desktop)
+      - name: Set up Java (for morphe-desktop and apksigner)
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
         with:
           distribution: temurin
@@ -417,7 +419,7 @@ jobs:
           key: apk-${{ matrix.appId }}-${{ steps.targetver.outputs.version }}-none-${{ github.run_id }}
           restore-keys: apk-${{ matrix.appId }}-${{ steps.targetver.outputs.version }}-
 
-      - name: Install aapt for APK version validation
+      - name: Install aapt for APK version validation and signing
         id: aapt
         env:
           ANDROID_HOME: /tmp/android-sdk
@@ -623,6 +625,18 @@ jobs:
           echo "::error::Patching $APP_NAME failed (see the patch step above)."
           exit 1
 
+      # Sign the patched APK in parallel right here so create-release only publishes.
+      - name: Sign ${{ matrix.name }} APK
+        env:
+          APKS_DIR: ${{ env.OUT_DIR }}
+          ANDROID_HOME: /tmp/android-sdk
+          ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: bash .github/scripts/pipeline/sign_apks.sh
+
       - name: Collect patch changelog for ${{ matrix.name }}
         env:
           APP_ID: ${{ matrix.appId }}
@@ -646,9 +660,9 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # Job 4: create-release
-  # Signs patched APKs with the repository keystore, publishes GitHub Releases,
-  # prunes old releases, commits any new TOFU signers back to main, cleans up
-  # temporary artifacts, and refreshes Obtainium links in README.md on forks.
+  # Publishes already-signed patched APKs as GitHub Releases, prunes old
+  # releases, commits any new TOFU signers back to main, cleans up temporary
+  # artifacts, and refreshes Obtainium links in README.md on forks.
   # ---------------------------------------------------------------------------
   create-release:
     needs: [check-versions, build]
@@ -662,7 +676,6 @@ jobs:
     runs-on: ubuntu-latest
     # Raised from 15 to 30 minutes to accommodate scaling to 50-100 apps.
     timeout-minutes: 30
-    environment: signing
     outputs:
       published-tags: ${{ steps.published.outputs.tags }}
     permissions:
@@ -675,7 +688,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download patched APKs from build job
+      - name: Download signed patched APKs from build job
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           pattern: '*-v*'
@@ -684,29 +697,6 @@ jobs:
 
       - name: List downloaded APKs
         run: ls -la apks/
-
-      - name: Set up Java (for keytool and the SDK installer)
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Install Android build-tools for signing
-        id: aapt
-        env:
-          ANDROID_HOME: /tmp/android-sdk
-        run: bash .github/scripts/pipeline/install_aapt.sh
-
-      - name: Sign APKs
-        env:
-          APKS_DIR: apks
-          ANDROID_HOME: /tmp/android-sdk
-          ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION }}
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: bash .github/scripts/pipeline/sign_apks.sh
 
       - name: Publish per-app releases
         id: publish
