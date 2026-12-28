@@ -14,7 +14,7 @@ on:
         description: "Build only these apps (names or package ids, comma-separated). Empty = all"
         type: string
         default: ""
-  # Automated run every 6 hours at :15 past the hour
+  # Automated run every 8 hours at :15 past the hour
   schedule:
   - cron: "15 */8 * * *"
 
