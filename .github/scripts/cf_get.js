@@ -2,15 +2,15 @@
 'use strict';
 
 /**
- * cf_get.js
- *
+ * @file cf_get.js
+ * @description
  * Lightweight HTTP client and downloader with Cloudflare challenge detection,
  * Netscape-format cookie persistence, browser User-Agent rotation, and
  * fallback integration with a local CF solver service (`CF_SOLVER_URL`).
  *
  * CLI usage:
- *   node cf_get_2.js <url> [cookieFile]
- *   node cf_get_2.js download <url> <destPath> [referer] [cookieFile]
+ *   node cf_get.js <url> [cookieFile]
+ *   node cf_get.js download <url> <destPath> [referer] [cookieFile]
  */
 
 const fs = require('node:fs');
@@ -23,6 +23,7 @@ const { Readable } = require('node:stream');
 // Constants & Browser Profiles
 // ---------------------------------------------------------------------------
 
+/** @constant {string[]} Case-insensitive substrings indicating a CF challenge page. */
 const CHALLENGE_PHRASES = [
   'just a moment...',
   'attention required!',
@@ -32,6 +33,7 @@ const CHALLENGE_PHRASES = [
   'challenges.cloudflare.com',
 ];
 
+/** @constant {Array<{name: string, userAgent: string}>} Browser UA rotation list. */
 const IMPERSONATE_TARGETS = [
   {
     name: 'chrome',
@@ -50,16 +52,33 @@ const IMPERSONATE_TARGETS = [
   },
 ];
 
+/** @constant {number} Default timeout (ms) for local CF solver requests. */
+const SOLVER_TIMEOUT_MS = 60_000;
+
 // ---------------------------------------------------------------------------
 // Cookie Storage
 // ---------------------------------------------------------------------------
 
+/**
+ * In-memory cookie jar with Netscape-compatible domain/path/expiry filtering.
+ */
 class CookieJar {
   constructor() {
+    /** @type {Array<{name: string, value: string, domain: string, path: string, secure: boolean, expires: number}>} */
     this.cookies = [];
   }
 
-  /** Insert or update a cookie entry keyed by name, domain, and path. */
+  /**
+   * Insert or update a cookie entry keyed by `(name, domain, path)`.
+   *
+   * @param {string} name
+   * @param {string} value
+   * @param {object} [opts]
+   * @param {string} [opts.domain='']
+   * @param {string} [opts.cookiePath='/']
+   * @param {boolean} [opts.secure=false]
+   * @param {number} [opts.expires=0] Unix epoch seconds (`0` = session cookie).
+   */
   set(name, value, { domain = '', cookiePath = '/', secure = false, expires = 0 } = {}) {
     if (!name) return;
     const entry = {
@@ -80,14 +99,21 @@ class CookieJar {
     }
   }
 
-  /** Build a `Cookie` request header filtered to cookies valid for `targetUrl`. */
+  /**
+   * Build a `Cookie` request header filtered to cookies valid for `targetUrl`.
+   *
+   * @param {string} targetUrl
+   * @returns {string}
+   */
   toHeaderString(targetUrl) {
     let hostname = '';
     let pathname = '/';
+    let isHttps = false;
     try {
       const u = new URL(targetUrl);
       hostname = u.hostname.toLowerCase();
       pathname = u.pathname || '/';
+      isHttps = u.protocol === 'https:';
     } catch {
       // Ignore invalid URL
     }
@@ -96,6 +122,7 @@ class CookieJar {
     return this.cookies
       .filter((c) => {
         if (c.expires > 0 && c.expires < nowSec) return false;
+        if (c.secure && hostname && !isHttps) return false;
         if (!hostname || !c.domain) return true;
         const dom = c.domain.replace(/^\./, '').toLowerCase();
         const pathOk = pathname.startsWith(c.path || '/');
@@ -105,7 +132,11 @@ class CookieJar {
       .join('; ');
   }
 
-  /** Serialize every stored cookie regardless of domain or expiry. */
+  /**
+   * Serialize every stored cookie regardless of domain, scheme, or expiry.
+   *
+   * @returns {string}
+   */
   toAllHeaderString() {
     return this.cookies.map((c) => `${c.name}=${c.value}`).join('; ');
   }
@@ -115,7 +146,13 @@ class CookieJar {
 // HTTP Session Wrapper
 // ---------------------------------------------------------------------------
 
+/**
+ * Lightweight session wrapper around global `fetch` with cookie persistence.
+ */
 class HttpSession {
+  /**
+   * @param {string} [userAgent=''] Default `User-Agent` header for requests.
+   */
   constructor(userAgent = '') {
     this.jar = new CookieJar();
     this.headers = {};
@@ -124,7 +161,17 @@ class HttpSession {
     }
   }
 
-  /** Perform a GET request, attaching matching cookies and persisting `Set-Cookie`. */
+  /**
+   * Perform a GET request, attaching matching cookies and persisting `Set-Cookie`
+   * attributes (`domain`, `path`, `secure`, `max-age`, and `expires`).
+   *
+   * @param {string} url
+   * @param {object} [opts]
+   * @param {Record<string, string>} [opts.headers={}]
+   * @param {number} [opts.timeoutMs=15000]
+   * @param {RequestRedirect} [opts.redirect='follow']
+   * @returns {Promise<Response>}
+   */
   async get(url, { headers = {}, timeoutMs = 15000, redirect = 'follow' } = {}) {
     const mergedHeaders = { ...this.headers, ...headers };
     const cookieHeader = this.jar.toHeaderString(url);
@@ -148,33 +195,54 @@ class HttpSession {
           ? res.headers.getSetCookie()
           : [];
 
+      const nowSec = Math.floor(Date.now() / 1000);
+
       // Parse each Set-Cookie header into the jar.
       for (const raw of setCookies) {
         const parts = raw.split(';').map((s) => s.trim());
         const [nv, ...attrs] = parts;
         const eqIdx = nv.indexOf('=');
-        if (eqIdx > 0) {
-          const name = nv.slice(0, eqIdx);
-          const value = nv.slice(eqIdx + 1);
-          let domain = '';
-          let cookiePath = '/';
-          for (const attr of attrs) {
-            const lower = attr.toLowerCase();
-            if (lower.startsWith('domain=')) {
-              domain = attr.slice('domain='.length);
-            } else if (lower.startsWith('path=')) {
-              cookiePath = attr.slice('path='.length) || '/';
+        if (eqIdx <= 0) continue;
+
+        const name = nv.slice(0, eqIdx);
+        const value = nv.slice(eqIdx + 1);
+        let domain = '';
+        let cookiePath = '/';
+        let secure = false;
+        let expires = 0;
+        let hasMaxAge = false;
+
+        for (const attr of attrs) {
+          const lower = attr.toLowerCase();
+          if (lower === 'secure') {
+            secure = true;
+          } else if (lower.startsWith('domain=')) {
+            domain = attr.slice('domain='.length);
+          } else if (lower.startsWith('path=')) {
+            cookiePath = attr.slice('path='.length) || '/';
+          } else if (lower.startsWith('max-age=')) {
+            const maxAge = Number(attr.slice('max-age='.length));
+            if (Number.isFinite(maxAge)) {
+              expires = Math.max(0, nowSec + Math.trunc(maxAge));
+              hasMaxAge = true;
+            }
+          } else if (lower.startsWith('expires=') && !hasMaxAge) {
+            const parsedMs = Date.parse(attr.slice('expires='.length));
+            if (!Number.isNaN(parsedMs)) {
+              expires = Math.max(0, Math.floor(parsedMs / 1000));
             }
           }
-          if (!domain) {
-            try {
-              domain = new URL(res.url || url).hostname;
-            } catch {
-              domain = '';
-            }
-          }
-          this.jar.set(name, value, { domain, cookiePath });
         }
+
+        if (!domain) {
+          try {
+            domain = new URL(res.url || url).hostname;
+          } catch {
+            domain = '';
+          }
+        }
+
+        this.jar.set(name, value, { domain, cookiePath, secure, expires });
       }
 
       return res;
@@ -188,7 +256,14 @@ class HttpSession {
 // Challenge Detection & Cookie Persistence Helpers
 // ---------------------------------------------------------------------------
 
-/** Return true if status, headers, or body indicate a Cloudflare challenge. */
+/**
+ * Return `true` if status, headers, or body indicate a Cloudflare challenge.
+ *
+ * @param {number} statusCode
+ * @param {string} [text='']
+ * @param {Headers|null} [headers=null]
+ * @returns {boolean}
+ */
 function isChallenge(statusCode, text = '', headers = null) {
   if (statusCode === 403 || statusCode === 503) {
     return true;
@@ -200,11 +275,21 @@ function isChallenge(statusCode, text = '', headers = null) {
   return CHALLENGE_PHRASES.some((phrase) => lower.includes(phrase));
 }
 
+/**
+ * Return a shallow copy of the configured browser impersonation targets.
+ *
+ * @returns {Array<{name: string, userAgent: string}>}
+ */
 function getImpersonateTargets() {
-  return IMPERSONATE_TARGETS.slice(0, 8);
+  return [...IMPERSONATE_TARGETS];
 }
 
-/** Load Netscape-format cookies (and optional `cf_ua.txt`) into `session`. */
+/**
+ * Load Netscape-format cookies (and optional `cf_ua.txt`) into `session`.
+ *
+ * @param {HttpSession} session
+ * @param {string} cookieFile
+ */
 function loadCookies(session, cookieFile) {
   if (!cookieFile || !fs.existsSync(cookieFile)) {
     return;
@@ -242,7 +327,13 @@ function loadCookies(session, cookieFile) {
   }
 }
 
-/** Persist cookies in Netscape format, plus `cf_ua.txt` and `cf_cookies.txt`. */
+/**
+ * Persist cookies in Netscape format, plus `cf_ua.txt` and `cf_cookies.txt`.
+ *
+ * @param {HttpSession} session
+ * @param {string} cookieFile
+ * @param {string} [userAgent='']
+ */
 function saveCookies(session, cookieFile, userAgent = '') {
   if (!cookieFile) return;
   try {
@@ -272,6 +363,13 @@ function saveCookies(session, cookieFile, userAgent = '') {
   }
 }
 
+/**
+ * Return the final resolved URL from a `Response`, or `fallback`.
+ *
+ * @param {Response|null|undefined} resp
+ * @param {string} fallback
+ * @returns {string}
+ */
 function effectiveUrl(resp, fallback) {
   try {
     const u = String(resp?.url || '');
@@ -281,7 +379,13 @@ function effectiveUrl(resp, fallback) {
   }
 }
 
-/** Detect when a file download actually returned an HTML/XML interstitial page. */
+/**
+ * Detect when a file download actually returned an HTML/XML interstitial page.
+ *
+ * @param {Buffer|Uint8Array|string} headBuf
+ * @param {Headers|null|undefined} headers
+ * @returns {boolean}
+ */
 function htmlInterstitial(headBuf, headers) {
   let ct;
   try {
@@ -297,6 +401,12 @@ function htmlInterstitial(headBuf, headers) {
   return probe.startsWith('<');
 }
 
+/**
+ * Write a diagnostic marker (`cf_source.txt`) alongside `cookieFile`.
+ *
+ * @param {string} cookieFile
+ * @param {string} note
+ */
 function writeSourceNote(cookieFile, note) {
   if (!cookieFile) return;
   try {
@@ -311,25 +421,42 @@ function writeSourceNote(cookieFile, note) {
 // CF Solver Integration
 // ---------------------------------------------------------------------------
 
+/**
+ * Return the configured base URL for the local CF solver service.
+ *
+ * @returns {string}
+ */
 function getSolverBaseUrl() {
   return (process.env.CF_SOLVER_URL || 'http://localhost:8000').replace(/\/+$/, '');
 }
 
-/** Request solved cookies and User-Agent from the solver `/cookies` endpoint. */
+/**
+ * Call a local CF solver endpoint (`/cookies` or `/html`) with a shared timeout.
+ *
+ * @param {string} endpointPath
+ * @param {string} targetUrl
+ * @param {number} [timeoutMs=SOLVER_TIMEOUT_MS]
+ * @returns {Promise<Response>}
+ */
+async function fetchSolver(endpointPath, targetUrl, timeoutMs = SOLVER_TIMEOUT_MS) {
+  const endpoint = new URL(`${getSolverBaseUrl()}${endpointPath}`);
+  endpoint.searchParams.set('url', targetUrl);
+  return fetch(endpoint.toString(), {
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+}
+
+/**
+ * Request solved cookies and User-Agent from the solver `/cookies` endpoint.
+ *
+ * @param {string} targetUrl
+ * @param {HttpSession} session
+ * @returns {Promise<{solved: boolean, userAgent: string}>}
+ */
 async function solveChallenge(targetUrl, session) {
   const solverUrl = getSolverBaseUrl();
   try {
-    const endpoint = new URL(`${solverUrl}/cookies`);
-    endpoint.searchParams.set('url', targetUrl);
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 60000);
-    let resp;
-    try {
-      resp = await fetch(endpoint.toString(), { signal: controller.signal });
-    } finally {
-      clearTimeout(timer);
-    }
+    const resp = await fetchSolver('/cookies', targetUrl);
 
     if (resp.status === 200) {
       const data = await resp.json();
@@ -375,21 +502,16 @@ async function solveChallenge(targetUrl, session) {
   return { solved: false, userAgent: '' };
 }
 
-/** Fetch rendered HTML directly from the solver `/html` endpoint. */
+/**
+ * Fetch rendered HTML directly from the solver `/html` endpoint.
+ *
+ * @param {string} targetUrl
+ * @returns {Promise<{html: string|null, finalUrl: string}>}
+ */
 async function fetchFromSolverHtml(targetUrl) {
-  const solverUrl = getSolverBaseUrl();
   let resp;
   try {
-    const endpoint = new URL(`${solverUrl}/html`);
-    endpoint.searchParams.set('url', targetUrl);
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 60000);
-    try {
-      resp = await fetch(endpoint.toString(), { signal: controller.signal });
-    } finally {
-      clearTimeout(timer);
-    }
+    resp = await fetchSolver('/html', targetUrl);
   } catch (err) {
     process.stderr.write(
       `[cf_get] solver /html failed for ${targetUrl}: ${err?.message || err}\n`
@@ -414,11 +536,22 @@ async function fetchFromSolverHtml(targetUrl) {
 // File Download & CLI Entrypoint
 // ---------------------------------------------------------------------------
 
-/** Download a binary file to `destPath`, rejecting HTML challenge responses. */
+/**
+ * Download a binary file to `destPath`, rejecting HTML challenge responses.
+ * Calls the CF solver at most once across impersonation targets to avoid
+ * redundant 60-second waits when the solver cannot clear a URL.
+ *
+ * @param {string} url
+ * @param {string} destPath
+ * @param {string} [referer='']
+ * @param {string} [cookieFile='']
+ * @returns {Promise<boolean>}
+ */
 async function downloadFile(url, destPath, referer = '', cookieFile = '') {
   fs.mkdirSync(path.dirname(path.resolve(destPath)), { recursive: true });
   const tempDest = `${destPath}.part`;
   const targets = getImpersonateTargets();
+  let solverAttempted = false;
 
   for (const imp of targets) {
     try {
@@ -448,7 +581,8 @@ async function downloadFile(url, destPath, referer = '', cookieFile = '') {
           }
         }
 
-        if (isChallenge(resp.status, '', resp.headers)) {
+        if (isChallenge(resp.status, '', resp.headers) && !solverAttempted) {
+          solverAttempted = true;
           let { solved, userAgent } = await solveChallenge(
             effectiveUrl(resp, url),
             s
@@ -470,13 +604,12 @@ async function downloadFile(url, destPath, referer = '', cookieFile = '') {
         let rejected = false;
         let probing = true;
 
-        const webStream = resp.body;
-        const nodeStream = Readable.fromWeb(webStream);
+        const nodeStream = Readable.fromWeb(resp.body);
         const outStream = fs.createWriteStream(tempDest);
 
-        // Inspect the first chunk to avoid saving an HTML interstitial as an APK.
+        // Inspect the first non-empty chunk to avoid saving an HTML interstitial as an APK.
         nodeStream.on('data', (chunk) => {
-          if (probing) {
+          if (probing && chunk.length > 0) {
             probing = false;
             if (htmlInterstitial(chunk, resp.headers)) {
               rejected = true;
@@ -531,6 +664,9 @@ async function downloadFile(url, destPath, referer = '', cookieFile = '') {
   return false;
 }
 
+/**
+ * CLI entrypoint for fetching HTML or downloading files.
+ */
 async function main() {
   const args = process.argv.slice(2);
   if (args.length < 1) {
@@ -550,10 +686,11 @@ async function main() {
     process.exit(success ? 0 : 1);
   }
 
-  // Default mode: fetch HTML to stdout using rotating profiles, then solver fallback.
+  // Default mode: fetch HTML to stdout using rotating profiles, then solver fallback once.
   const url = args[0];
   const cookieFile = args[1] || '';
   const targets = getImpersonateTargets();
+  let solverAttempted = false;
 
   for (const imp of targets) {
     try {
@@ -564,29 +701,31 @@ async function main() {
       let text = await resp.text();
 
       if (isChallenge(resp.status, text, resp.headers)) {
-        const { solved, userAgent } = await solveChallenge(
-          effectiveUrl(resp, url),
-          s
-        );
-        if (solved) {
-          saveCookies(s, cookieFile, userAgent);
-          resp = await s.get(url, { timeoutMs: 15000, redirect: 'follow' });
-          text = await resp.text();
-          if (!isChallenge(resp.status, text, resp.headers) && resp.status === 200) {
-            writeSourceNote(cookieFile, 'http_client');
-            process.stdout.write(text);
+        if (!solverAttempted) {
+          solverAttempted = true;
+          const { solved, userAgent } = await solveChallenge(
+            effectiveUrl(resp, url),
+            s
+          );
+          if (solved) {
+            saveCookies(s, cookieFile, userAgent);
+            resp = await s.get(url, { timeoutMs: 15000, redirect: 'follow' });
+            text = await resp.text();
+            if (!isChallenge(resp.status, text, resp.headers) && resp.status === 200) {
+              writeSourceNote(cookieFile, 'http_client');
+              process.stdout.write(text);
+              process.exit(0);
+            }
+          }
+
+          const { html: solverHtml, finalUrl: solverFinal } =
+            await fetchFromSolverHtml(effectiveUrl(resp, url));
+          if (solverHtml) {
+            writeSourceNote(cookieFile, `solver_html ${solverFinal}`);
+            process.stdout.write(solverHtml);
             process.exit(0);
           }
         }
-
-        const { html: solverHtml, finalUrl: solverFinal } =
-          await fetchFromSolverHtml(effectiveUrl(resp, url));
-        if (solverHtml) {
-          writeSourceNote(cookieFile, `solver_html ${solverFinal}`);
-          process.stdout.write(solverHtml);
-          process.exit(0);
-        }
-
         continue;
       }
 
@@ -601,9 +740,7 @@ async function main() {
     }
   }
 
-  const { html: solverHtml, finalUrl: solverFinal } = await fetchFromSolverHtml(
-    url
-  );
+  const { html: solverHtml, finalUrl: solverFinal } = await fetchFromSolverHtml(url);
   if (solverHtml) {
     writeSourceNote(cookieFile, `solver_html ${solverFinal}`);
     process.stdout.write(solverHtml);
