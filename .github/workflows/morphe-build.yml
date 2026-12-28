@@ -1,7 +1,11 @@
 name: Build Morphe-patched apps
+
 # Show a clearer run title in the GitHub Actions UI when building a subset of apps
 run-name: ${{ inputs.apps && format('Build only {0}', inputs.apps) || 'Build Morphe-patched apps' }}
 
+# ---------------------------------------------------------------------------
+# Triggers
+# ---------------------------------------------------------------------------
 on:
   # Manual trigger from the Actions tab (supports forcing rebuilds or targeting specific apps)
   workflow_dispatch:
@@ -14,14 +18,15 @@ on:
         description: "Build only these apps (names or package ids, comma-separated). Empty = all"
         type: string
         default: ""
-  # Automated run every 8 hours at :15 past the hour
+
+  # Automated run 3x daily at :55 past the hour (01:55, 09:55, 17:55 UTC /
+  # 07:25, 15:25, 23:25 IST) to reduce queue delays and avoid 00/06/12 UTC peaks.
   schedule:
-  - cron: "15 */8 * * *"
+    - cron: "55 1,9,17 * * *"
 
-# Belt-and-braces guard: the `on:` block above does not include
-# `pull_request`, but if someone adds it later the explicit `if` makes
-# the intent (no PR runs) self-documenting and self-enforcing.
-
+# ---------------------------------------------------------------------------
+# Permissions & Concurrency
+# ---------------------------------------------------------------------------
 # Workflow-level default. Per-job `permissions:` blocks below override
 # this where a job needs more (e.g. create-release needs `contents: write`).
 permissions:
@@ -70,6 +75,7 @@ jobs:
       skip-list: ${{ steps.filter.outputs.skip-list }}
     env:
       GH_TOKEN: ${{ github.token }}
+
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -661,6 +667,7 @@ jobs:
     permissions:
       contents: write
       actions: write
+
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -802,10 +809,12 @@ jobs:
     continue-on-error: true
     permissions:
       contents: read
+
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+
       - name: Send Telegram run digest
         env:
           CONFIG_FILE: config.json
