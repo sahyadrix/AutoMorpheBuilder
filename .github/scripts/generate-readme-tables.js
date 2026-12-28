@@ -22,7 +22,7 @@
  *     cleanly when scanning a multi-app releases feed.
  *   - `refreshBeforeDownload`: enabled (`true`) so Obtainium refreshes
  *     release metadata before starting a download.
- *   - `verifyLatestTag`: kept `false` by default because GitHub marks only
+ *   - `verifyLatestTag`: enabled (`true`) per fork preference.
  *     ONE release as "Latest" across all apps in a multi-app repository.
  */
 
@@ -85,9 +85,8 @@ function buildAdditionalSettings(name, exact = false, displayName = '') {
     // Filter which GitHub release belongs to this app.
     filterReleaseTitlesByRegEx: releaseFilter(name, exact),
     filterReleaseNotesByRegEx: '',
-    // Keep false on multi-app repos: GitHub marks only one release as "Latest".
-    // Change to true only if you explicitly want Obtainium to enforce it.
-    verifyLatestTag: false,
+    // Verify GitHub's "Latest" tag.".
+    verifyLatestTag: true,
     sortMethodChoice: 'date',
     useLatestAssetDateAsReleaseDate: false,
     releaseTitleAsVersion: false,
