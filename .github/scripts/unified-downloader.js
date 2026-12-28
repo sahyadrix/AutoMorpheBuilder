@@ -1,33 +1,39 @@
 #!/usr/bin/env node
-const { withApkmirrorPacing } = require('./apkmirror-pacing');
+'use strict';
 
 /**
- * Unified APK Downloader
- * Downloads APK files from multiple sources with fallback chain:
- * 1. URL cache (~/.cache/auto-morphe-builder/urls/)
- * 2. config.json download_urls (auto-managed)
- * 3. apkeep (APKPure) - try first
- * 4. APKMirror API - second
- * 5. apkmirror with Playwright - third
- * 6. Uptodown - last resort (when uptodown_url is configured)
+ * @file unified-downloader.js
+ * @description
+ * Unified APK Downloader for AutoMorpheBuilder.
  *
- * Resolved URLs are cached so subsequent builds can skip the network round-trip.
+ * Default fallback chain (when source sharding is OFF):
+ *   1. goopdl (Google Play, when enabled)
+ *   2. apkpure-exact (exact build code listed in patch metadata)
+ *   3. URL cache (~/.cache/auto-morphe-builder/urls/)
+ *   4. config.json download_urls (auto-managed)
+ *   5. APKMirror (API, then Playwright/scraper)
+ *   6. APKPure (apkeep / direct variant resolver)
+ *   7. Uptodown (when `uptodown_url` is configured)
+ *   8. APKCombo (optional `apkcombo_url`, otherwise packageId lookup)
+ *
+ * Source sharding (OFF by default):
+ *   When `SOURCE_SHARDING=on` (or `SOURCE_SHARDING_DEFAULT = true`), the
+ *   order of `[apkmirror, apkeep, uptodown, apkcombo]` is rotated per app
+ *   using a deterministic hash of `packageId` to spread load across sources.
  */
 
-const fs = require("node:fs");
-const path = require("node:path");
-const { execFile, spawn } = require("child_process");
-const { chromium } = require("playwright");
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFile, spawn } = require('child_process');
+const { chromium } = require('playwright');
 const htmlParser = require('../../src/download/html');
+const { withApkmirrorPacing } = require('./apkmirror-pacing');
 const { downloadWithGoopdl } = require('./goopdl-downloader');
 const { getUptodownUrl, resolveUptodownUrl } = require('./uptodown-downloader');
+const { resolveApkcomboUrl } = require('./apkcombo-downloader');
 const { openApkmirror, navigateApkmirror, extractVersionCode } = require('./apkmirror-browser');
 const { ABI_MISMATCH, validateDownloadedApkAbi } = require('./apk-abi-validator');
 const { detectApkShape } = require('./apk-selection');
-// Network-independent URL/auth helpers extracted to a pure module so
-// they can be unit-tested without standing up the downloader. The
-// downloader imports them and orchestrates them around the actual
-// HTTP/Playwright fetches below.
 const {
   buildReleasePageUrl,
   apkmirrorReleaseTailCandidates,
@@ -48,48 +54,143 @@ const { loadConfig, loadExistingUrl } = require('../../src/download/config');
 const { parseArgs } = require('../../src/download/cli-args');
 const { validateApkVersion } = require('../../src/download/aapt');
 const { findApkFile } = require('../../src/download/scan');
-const { listMatchingVariants, pickSmallestMatchingVariant, remainingMatchingVariants, zipCentralDirNames, hasArchSplit, rankVariantsByArch, variantKey, buildCodeOf, exactBuildOf, versionCodeOf } = require('../../src/download/apkeep-variant');
+const {
+  listMatchingVariants,
+  pickSmallestMatchingVariant,
+  remainingMatchingVariants,
+  zipCentralDirNames,
+  hasArchSplit,
+  rankVariantsByArch,
+  variantKey,
+  buildCodeOf,
+  exactBuildOf,
+  versionCodeOf,
+} = require('../../src/download/apkeep-variant');
 const { inferReleaseUrl } = require('../../src/download/release-slug');
 const apkpureExact = require('../../src/download/apkpure-exact');
 const minSdkLib = require('../../src/download/min-sdk');
 
-// Source priority for the resolver fallback chain. Higher = preferred.
-// This is the single source of truth for the order in which APK sources
-// are tried — both the parallel resolver (parallelResolveSources) and
-// the sequential fallback (download) consult it.
+// ---------------------------------------------------------------------------
+// Source Priority, Sharding Toggle & Timeouts
+// ---------------------------------------------------------------------------
+
+/**
+ * Source priority for the resolver fallback chain. Higher = preferred.
+ * Sequence: goopdl (if enabled) -> APKMirror -> APKPure -> Uptodown -> APKCombo.
+ */
 const SOURCE_PRIORITY = {
   local: 500,
   cache: 400,
   configured: 300,
-  apkeep: 200,
-  apkmirrorApi: 150,
-  apkmirrorHtml: 100,
-  uptodown: 50,
-};
-
-// Centralized timeout knobs (ms). Each one is named after the call site
-// where it applies, so a "why is apkeep hanging" question lands on the
-// right line in a single place. Tune these in one spot rather than
-// chasing inline magic numbers through the file.
-const TIMEOUTS = {
-  urlVerify:           5_000,   // HEAD probe for a cached URL.
-  apkeepResolve:      60_000,   // apkeep source resolution.
-  apkeepDownload:    180_000,   // apkeep APK download.
-  sourceResolve:      60_000,   // per-source timeout for parallelResolveSources.
-  commandDefault:    120_000,   // runCommand fallback when no override given.
-  playwrightDownload:120_000,   // page.waitForEvent('download') ceiling.
-  apkpureVariants:   150_000,   // all of APKPure's other variants of one version, together.
-  totalDownload:     540_000,   // download(): best effort, no new step after this once a build was rejected (the caller kills at 600 s).
-  minStepRemaining:   30_000,   // ...and none is started with less than this left.
+  apkmirrorApi: 250,
+  apkmirrorHtml: 200,
+  apkeep: 150,
+  uptodown: 100,
+  apkcombo: 50,
 };
 
 /**
- * Get APKMirror path for a package from config.json patch_repos.
+ * Default toggle for round-robin source sharding across apps.
+ * Keep `false` for small app counts; flip to `true` (or set env
+ * `SOURCE_SHARDING=on`) when scaling to ~50-100 apps.
+ */
+const SOURCE_SHARDING_DEFAULT = false;
+
+/** @constant {string[]} Default rotation pool order when sharding is enabled. */
+const DEFAULT_SHARD_ORDER = ['apkmirror', 'apkeep', 'uptodown', 'apkcombo'];
+
+/**
+ * Return `true` when source sharding is enabled via env or default constant.
+ *
+ * @param {NodeJS.ProcessEnv} [env=process.env]
+ * @returns {boolean}
+ */
+function isSourceShardingEnabled(env = process.env) {
+  if (env.SOURCE_SHARDING !== undefined && env.SOURCE_SHARDING !== '') {
+    return /^(1|true|on|yes)$/i.test(String(env.SOURCE_SHARDING).trim());
+  }
+  return SOURCE_SHARDING_DEFAULT;
+}
+
+/**
+ * Compute a simple deterministic unsigned hash for a string.
+ *
+ * @param {string} str
+ * @returns {number}
+ */
+function hashPackageId(str) {
+  let hash = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    hash = (hash * 31 + str.charCodeAt(i)) >>> 0;
+  }
+  return hash;
+}
+
+/**
+ * Return the ordered source list for `packageId`.
+ * - Sharding OFF: returns `order` unchanged.
+ * - Sharding ON: rotates `order` deterministically by `packageId` hash.
+ *
+ * @param {string} packageId
+ * @param {string[]} [order=DEFAULT_SHARD_ORDER]
+ * @param {boolean} [enabled=isSourceShardingEnabled()]
+ * @returns {string[]}
+ */
+function getShardedOrder(
+  packageId,
+  order = DEFAULT_SHARD_ORDER,
+  enabled = isSourceShardingEnabled(),
+) {
+  if (!enabled || order.length <= 1) {
+    return [...order];
+  }
+  const start = hashPackageId(String(packageId || '')) % order.length;
+  return [...order.slice(start), ...order.slice(0, start)];
+}
+
+/**
+ * Centralized timeout knobs (ms). Each entry is named after its call site.
+ */
+const TIMEOUTS = {
+  urlVerify:            5_000,   // HEAD probe for a cached URL.
+  apkeepResolve:       60_000,   // apkeep source resolution.
+  apkeepDownload:     180_000,   // apkeep APK download.
+  sourceResolve:       60_000,   // per-source timeout for parallelResolveSources.
+  commandDefault:     120_000,   // runCommand fallback when no override given.
+  playwrightDownload: 120_000,   // page.waitForEvent('download') ceiling.
+  apkpureVariants:    150_000,   // all of APKPure's other variants of one version, together.
+  totalDownload:      540_000,   // download(): best effort ceiling (caller kills at 600 s).
+  minStepRemaining:    30_000,   // do not start a new step with less than this left.
+};
+
+const ZIP_TAIL_BYTES = 65558;
+
+// ---------------------------------------------------------------------------
+// Config & General Helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * Get APKMirror path for a package from `config.json` `patch_repos`.
+ *
+ * @param {string} packageId
+ * @returns {string|null}
  */
 function getApkmirrorPath(packageId) {
   const config = loadConfig();
   return config.patch_repos?.[process.env.APK_BUILD_ID || packageId]?.apkmirror_path || null;
 }
+
+function wantedArch() {
+  try { return loadConfig().preferred_arch || 'arm64-v8a'; } catch { return 'arm64-v8a'; }
+}
+
+function hasApkmirrorApiCreds(env = process.env) {
+  return Boolean(env.APKMIRROR_API_USER && env.APKMIRROR_API_PASS);
+}
+
+// ---------------------------------------------------------------------------
+// APKMirror Slug & HTTP Fetch
+// ---------------------------------------------------------------------------
 
 async function resolveApkmirrorReleaseSlug(apkmirrorPath, version, opts = {}) {
   const page = opts.page;
@@ -165,7 +266,7 @@ async function resolveApkmirrorReleaseSlug(apkmirrorPath, version, opts = {}) {
 }
 
 async function apkmirrorFetch(url, cookies = {}, referer = null) {
-  return withApkmirrorPacing(async gate => {
+  return withApkmirrorPacing(async (gate) => {
     const execAsync = require('node:util').promisify(require('node:child_process').execFile);
     const args = [
       '-s', '-L', '--proto', '=https', '--proto-redir', '=https', '--max-time', '30', '-D', '-',
@@ -180,7 +281,9 @@ async function apkmirrorFetch(url, cookies = {}, referer = null) {
       args.push('-H', `Cookie: ${Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join('; ')}`);
     }
     const target = new URL(url);
-    if (target.protocol !== 'https:' || target.hostname !== 'www.apkmirror.com' || target.username || target.password || target.port) throw new Error('Invalid APKMirror URL');
+    if (target.protocol !== 'https:' || target.hostname !== 'www.apkmirror.com' || target.username || target.password || target.port) {
+      throw new Error('Invalid APKMirror URL');
+    }
     args.push('--', target.href);
 
     const { stdout: output } = await execAsync('curl', args, { timeout: 35000, maxBuffer: 10 * 1024 * 1024, encoding: 'utf8' });
@@ -195,7 +298,6 @@ async function apkmirrorFetch(url, cookies = {}, referer = null) {
       body = body.slice(end).replace(/^\r?\n\r?\n/, '');
     }
     if (statusCode === 429) await gate.cooldown(retryAfter);
-
     if (statusCode >= 400) throw Object.assign(new Error(`HTTP ${statusCode} for ${url}`), { status: statusCode });
 
     return {
@@ -206,6 +308,10 @@ async function apkmirrorFetch(url, cookies = {}, referer = null) {
     };
   });
 }
+
+// ---------------------------------------------------------------------------
+// URL Verification & APKPure Variant Probing
+// ---------------------------------------------------------------------------
 
 async function verifyUrl(url) {
   if (!url) {
@@ -231,7 +337,7 @@ async function verifyUrl(url) {
     const response = await fetch(safeUrl, {
       method: 'HEAD',
       signal: controller.signal,
-      redirect: 'follow'
+      redirect: 'follow',
     });
 
     const isValid = response.ok;
@@ -269,20 +375,16 @@ async function fetchApkpureVersionListing(packageId, fetchImpl = fetch, signal) 
   return response.text();
 }
 
-function wantedArch() {
-  try { return loadConfig().preferred_arch || 'arm64-v8a'; } catch { return 'arm64-v8a'; }
-}
-
-const ZIP_TAIL_BYTES = 65558;
-
 async function probeZipTail(url, signal, fetchImpl = fetch) {
   let res;
   try {
     res = await fetchImpl(url, { headers: { Range: `bytes=-${ZIP_TAIL_BYTES}`, 'User-Agent': 'Mozilla/5.0' }, signal });
     const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec((res.headers.get('content-range') || '').trim());
     const [start, end, total] = range ? range.slice(1).map(Number) : [];
-    if (res.status !== 206 || !range || !res.body || ![start, end, total].every(Number.isSafeInteger)
-      || total <= 0 || start < 0 || start > end || end !== total - 1 || start !== Math.max(0, total - ZIP_TAIL_BYTES)) {
+    if (
+      res.status !== 206 || !range || !res.body || ![start, end, total].every(Number.isSafeInteger)
+      || total <= 0 || start < 0 || start > end || end !== total - 1 || start !== Math.max(0, total - ZIP_TAIL_BYTES)
+    ) {
       return null;
     }
     const length = end - start + 1;
@@ -321,6 +423,10 @@ async function rankApkpureVariants(urls, arch, deadline, fetchImpl) {
   console.error(`[apkpure-variants] ${names.filter((n) => hasArchSplit(n, arch)).length} of ${urls.length} variants have config.${String(arch).replace(/-/g, '_')}.apk`);
   return rankVariantsByArch(urls, new Map(urls.map((u, i) => [u, names[i]])), arch);
 }
+
+// ---------------------------------------------------------------------------
+// Source Resolvers
+// ---------------------------------------------------------------------------
 
 async function resolveApkeepVariant(packageId, version) {
   const body = await fetchApkpureVersionListing(packageId);
@@ -367,10 +473,6 @@ async function resolveApkeep(packageId, version, _opts = {}) {
   }
 }
 
-function hasApkmirrorApiCreds(env = process.env) {
-  return Boolean(env.APKMIRROR_API_USER && env.APKMIRROR_API_PASS);
-}
-
 async function resolveApkmirrorApi(packageId, version) {
   console.error(`[apkmirror-api-resolve] Resolving ${packageId} v${version}`);
 
@@ -385,9 +487,9 @@ async function resolveApkmirrorApi(packageId, version) {
     const response = await fetch(apiUrl, {
       signal: AbortSignal.timeout(TIMEOUTS.sourceResolve),
       headers: {
-        "Authorization": apkMirrorAuthHeader(),
-        "Accept": "application/json"
-      }
+        Authorization: apkMirrorAuthHeader(),
+        Accept: 'application/json',
+      },
     });
 
     if (!response.ok) {
@@ -423,6 +525,10 @@ async function resolveApkmirror(packageId, version) {
   return { url, source: 'apkmirror' };
 }
 
+// ---------------------------------------------------------------------------
+// Direct URL Download & Parallel Source Resolver
+// ---------------------------------------------------------------------------
+
 async function downloadWithUrl(url, outputDir, packageId, version, opts = {}) {
   const parsedUrl = new URL(url);
   if (parsedUrl.protocol !== 'https:') throw new Error('Download URL must use HTTPS');
@@ -438,9 +544,7 @@ async function downloadWithUrl(url, outputDir, packageId, version, opts = {}) {
 
   const filename = `${packageId}_${version}.apk`;
   const outputPath = path.join(outputDir, filename);
-
   const sleep = opts.sleepImpl || ((ms) => new Promise((r) => setTimeout(r, ms)));
-
   const MAX_RETRIES = 3;
   const limits = { timeoutMs: opts.timeoutMs, expired: opts.expired };
 
@@ -456,9 +560,15 @@ async function downloadWithUrl(url, outputDir, packageId, version, opts = {}) {
       try {
         await new Promise((resolve, reject) => {
           const userAgentArgs = opts.userAgent ? ['-A', opts.userAgent] : [];
-          const curl = spawnImpl('curl', ['-q', '-sS', ...userAgentArgs, '-L', '--globoff', '--proto', '=https', '--proto-redir', '=https', '--connect-timeout', '20', '--max-time', '180', '--fail', '--', safeUrl], {
-            stdio: ['ignore', fd, 'pipe'], signal: opts.signal,
-          });
+          const curl = spawnImpl(
+            'curl',
+            [
+              '-q', '-sS', ...userAgentArgs, '-L', '--globoff',
+              '--proto', '=https', '--proto-redir', '=https',
+              '--connect-timeout', '20', '--max-time', '180', '--fail', '--', safeUrl,
+            ],
+            { stdio: ['ignore', fd, 'pipe'], signal: opts.signal },
+          );
           curl.on('error', reject);
           let stderr = '';
           curl.stderr.on('data', (data) => { stderr += data.toString(); });
@@ -480,7 +590,7 @@ async function downloadWithUrl(url, outputDir, packageId, version, opts = {}) {
 
         let actualVersion = version;
         if (detectApkShape(outputPath, limits) === 'bundle') {
-          console.error(`[download-url] Split package detected — skipping aapt version check (caller validates inner base.apk)`);
+          console.error('[download-url] Split package detected — skipping aapt version check (caller validates inner base.apk)');
         } else {
           const validation = validateApkVersion(outputPath, version, { execFileSyncImpl: opts.execFileSyncImpl, timeoutMs: opts.timeoutMs });
           if (!validation.valid) {
@@ -507,6 +617,15 @@ async function downloadWithUrl(url, outputDir, packageId, version, opts = {}) {
   }
 }
 
+/**
+ * Race all eligible APK sources in parallel and return the first winning URL
+ * according to the configured order (or sharded order when enabled).
+ *
+ * @param {string} packageId
+ * @param {string} version
+ * @param {object} [opts={}]
+ * @returns {Promise<{url: string, source: string}>}
+ */
 async function parallelResolveSources(packageId, version, opts = {}) {
   const sourceResolvers = opts.sourceResolvers || {};
   const hasPath = Boolean(getApkmirrorPath(packageId));
@@ -518,30 +637,53 @@ async function parallelResolveSources(packageId, version, opts = {}) {
     console.error('[apkmirror-api-resolve] Skipped: APKMIRROR_API_USER/PASS not set');
   }
   const scraperConfigured = Boolean(sourceResolvers.apkmirror) || hasPath;
-  const sources = [
-    {
+  const uptodownConfigured = Boolean(sourceResolvers.uptodown) || Boolean(getUptodownUrl(packageId));
+  const apkcomboConfigured = Boolean(sourceResolvers.apkcombo);
+
+  const sourceBuckets = {
+    apkmirror: [
+      ...(apiConfigured ? [{
+        name: 'apkmirror-api',
+        fn: () => (sourceResolvers.apkmirrorApi
+          ? sourceResolvers.apkmirrorApi(packageId, version)
+          : resolveApkmirrorApi(packageId, version)),
+      }] : []),
+      ...(scraperConfigured ? [{
+        name: 'apkmirror',
+        fn: () => (sourceResolvers.apkmirror
+          ? sourceResolvers.apkmirror(packageId, version)
+          : resolveApkmirror(packageId, version)),
+      }] : []),
+    ],
+    apkeep: [{
       name: 'apkeep',
-      fn: () => sourceResolvers.apkeep
+      fn: () => (sourceResolvers.apkeep
         ? sourceResolvers.apkeep(packageId, version)
-        : resolveApkeep(packageId, version, opts),
-    },
-    ...(apiConfigured ? [{
-      name: 'apkmirror-api',
-      fn: () => sourceResolvers.apkmirrorApi
-        ? sourceResolvers.apkmirrorApi(packageId, version)
-        : resolveApkmirrorApi(packageId, version),
-    }] : []),
-    ...(scraperConfigured ? [{
-      name: 'apkmirror',
-      fn: () => sourceResolvers.apkmirror
-        ? sourceResolvers.apkmirror(packageId, version)
-        : resolveApkmirror(packageId, version),
-    }] : []),
-  ];
+        : resolveApkeep(packageId, version, opts)),
+    }],
+    uptodown: uptodownConfigured ? [{
+      name: 'uptodown',
+      fn: () => (sourceResolvers.uptodown
+        ? sourceResolvers.uptodown(packageId, version)
+        : resolveUptodownUrl(packageId, version)),
+    }] : [],
+    apkcombo: apkcomboConfigured ? [{
+      name: 'apkcombo',
+      fn: () => sourceResolvers.apkcombo(packageId, version),
+    }] : [],
+  };
+
+  const shardingOn = opts.sourceSharding !== undefined
+    ? Boolean(opts.sourceSharding)
+    : isSourceShardingEnabled();
+  const orderedKeys = getShardedOrder(packageId, DEFAULT_SHARD_ORDER, shardingOn);
+  const sources = orderedKeys.flatMap((key) => sourceBuckets[key] || []);
 
   const SOURCE_TIMEOUT = TIMEOUTS.sourceResolve;
-
-  console.error(`[parallel-resolve] Starting parallel resolution for ${packageId} v${version}`);
+  console.error(
+    `[parallel-resolve] Starting parallel resolution for ${packageId} v${version} `
+    + `(order: ${sources.map((s) => s.name).join(' -> ')}, sharding: ${shardingOn ? 'on' : 'off'})`,
+  );
   const startTime = Date.now();
 
   const promises = sources.map((source, index) => {
@@ -585,6 +727,10 @@ async function parallelResolveSources(packageId, version, opts = {}) {
   throw new Error('All sources failed to resolve URL');
 }
 
+// ---------------------------------------------------------------------------
+// Command Runner & Source-Specific Downloaders
+// ---------------------------------------------------------------------------
+
 function runCommand(cmd, args, options = {}) {
   const { execFileImpl = execFile, ...commandOptions } = options;
   const timeout = commandOptions.timeout || TIMEOUTS.commandDefault;
@@ -592,22 +738,18 @@ function runCommand(cmd, args, options = {}) {
   return new Promise((resolve, reject) => {
     const proc = execFileImpl(cmd, args, {
       timeout,
-      stdio: commandOptions.stdio || ["pipe", "pipe", "pipe"],
-      ...commandOptions
+      stdio: commandOptions.stdio || ['pipe', 'pipe', 'pipe'],
+      ...commandOptions,
     });
 
-    let stdout = "";
-    let stderr = "";
+    let stdout = '';
+    let stderr = '';
 
     if (proc.stdout) {
-      proc.stdout.on("data", (data) => {
-        stdout += data;
-      });
+      proc.stdout.on('data', (data) => { stdout += data; });
     }
     if (proc.stderr) {
-      proc.stderr.on("data", (data) => {
-        stderr += data;
-      });
+      proc.stderr.on('data', (data) => { stderr += data; });
     }
 
     let settled = false;
@@ -617,7 +759,7 @@ function runCommand(cmd, args, options = {}) {
       fn();
     };
 
-    proc.on("close", (code, signal) => {
+    proc.on('close', (code, signal) => {
       if (signal === 'SIGTERM' && code === null) {
         settle(() => reject(new Error(`Command timed out after ${timeout}ms: ${cmd}`)));
         return;
@@ -629,7 +771,7 @@ function runCommand(cmd, args, options = {}) {
       }
     });
 
-    proc.on("error", (err) => {
+    proc.on('error', (err) => {
       settle(() => reject(err));
     });
   });
@@ -651,7 +793,7 @@ async function downloadWithApkeep(packageId, version, outputDir, opts = {}) {
       if (file !== '.playwright-temp') {
         try {
           fs.unlinkSync(path.join(outputDir, file));
-        } catch (_e) { /* ignore */ }
+        } catch { /* ignore */ }
       }
     }
   }
@@ -660,7 +802,7 @@ async function downloadWithApkeep(packageId, version, outputDir, opts = {}) {
   let apkeepSucceeded = false;
   let apkPath = null;
   try {
-    await runCommand("apkeep", ["-a", `${packageId}@${versionArg}`, "-d", "apk-pure", outputDir], {
+    await runCommand('apkeep', ['-a', `${packageId}@${versionArg}`, '-d', 'apk-pure', outputDir], {
       timeout: TIMEOUTS.apkeepDownload,
       execFileImpl: opts.execFileImpl,
     });
@@ -676,10 +818,10 @@ async function downloadWithApkeep(packageId, version, outputDir, opts = {}) {
           const validation = validateApkVersion(apkPath, version, { execFileSyncImpl: opts.execFileSyncImpl });
           if (!validation.valid) {
             try { fs.unlinkSync(apkPath); } catch { /* best-effort */ }
-            throw new Error(`VERSION MISMATCH: Downloaded APK v${validation.actualVersion} but wanted v${version}. ${validation.error || "The requested version is not available from APKPure."}`);
+            throw new Error(`VERSION MISMATCH: Downloaded APK v${validation.actualVersion} but wanted v${version}. ${validation.error || 'The requested version is not available from APKPure.'}`);
           }
         } else {
-          console.error(`[apkeep] Split package detected — skipping aapt version check (aapt can't parse zip-of-zips; caller validates inner base.apk)`);
+          console.error('[apkeep] Split package detected — skipping aapt version check (aapt can\'t parse zip-of-zips; caller validates inner base.apk)');
         }
 
         let preferredArchForApkeep = '';
@@ -710,8 +852,8 @@ async function downloadWithApkeep(packageId, version, outputDir, opts = {}) {
     success: true,
     filepath: apkPath,
     version: downloadedVersion,
-    source: "apkeep",
-    url: `apkeep:${packageId}@${downloadedVersion}`
+    source: 'apkeep',
+    url: `apkeep:${packageId}@${downloadedVersion}`,
   };
 }
 
@@ -733,7 +875,7 @@ async function downloadWithApkmirrorApi(packageId, version, outputDir) {
 
   return {
     ...result,
-    source: "apkmirror-api",
+    source: 'apkmirror-api',
     url: downloadUrl,
   };
 }
@@ -776,7 +918,7 @@ async function downloadViaPlaywright(apkmirrorPath, version, outputDir) {
       });
       if (agreeClicked) console.error('[apkmirror-pw] Dismissed consent popup');
       await page.waitForTimeout(1500);
-    } catch (_e) {
+    } catch {
       // Best-effort
     }
 
@@ -788,10 +930,6 @@ async function downloadViaPlaywright(apkmirrorPath, version, outputDir) {
     const finalUrl = finalHref.startsWith('http') ? finalHref : `https://www.apkmirror.com${finalHref}`;
     console.error(`[apkmirror-pw] Resolved URL: ${finalUrl}`);
 
-    // Click the link inside the browser session so cookies are preserved for the download.
-    // `force: true` because InMobi's overlay sometimes leaves a residual hit-target
-    // even after we clicked AGREE. If the browser download event stalls (common when
-    // Page 3 was rendered via solver /html), fall back to curl using the saved cookies.
     const fallbackFilename = `${apkmirrorPath.split('/').pop()}_${version}.apk`;
     let suggestedFilename = fallbackFilename;
     let destPath = path.join(outputDir, suggestedFilename);
@@ -845,21 +983,25 @@ async function downloadWithApkmirror(packageId, version, outputDir) {
     fs.mkdirSync(outputDir, { recursive: true });
   }
 
-  console.error(`[apkmirror] Starting APKMirror Playwright fallback...`);
+  console.error('[apkmirror] Starting APKMirror Playwright fallback...');
   const result = await downloadViaPlaywright(apkmirrorPath, version, outputDir);
 
   if (!result.success) {
-    throw new Error("Playwright download failed");
+    throw new Error('Playwright download failed');
   }
 
   return {
     success: true,
     filepath: result.path,
-    version: version,
-    source: "apkmirror",
-    url: result.url
+    version,
+    source: 'apkmirror',
+    url: result.url,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Google Play Version Discovery & APKMirror Scrapers
+// ---------------------------------------------------------------------------
 
 async function resolveGooglePlayVersionCode(packageId, version, arch, opts = {}) {
   let apkmirrorError;
@@ -891,7 +1033,7 @@ async function resolveGooglePlayVersionCodeViaApkmirror(packageId, version, arch
   try {
     const releaseUrl = await resolveApkmirrorReleaseSlug(apkmirrorPath, version, { page });
     await navigateApkmirror(page, releaseUrl);
-    const priorities = buildVariantPriorities(arch).filter(p => p.arch === arch);
+    const priorities = buildVariantPriorities(arch).filter((p) => p.arch === arch);
     const variant = selectVariant(htmlParser.load(await page.content()), priorities);
     await navigateApkmirror(page, new URL(variant, 'https://www.apkmirror.com').href);
     return extractVersionCode(htmlParser.load(await page.content()), packageId, version);
@@ -903,8 +1045,7 @@ async function resolveGooglePlayVersionCodeViaApkmirror(packageId, version, arch
 async function resolveApkmirrorReleaseSlugViaChromium(apkmirrorPath, version) {
   const { browser, page } = await openApkmirror(chromium);
   try {
-    const url = await resolveApkmirrorReleaseSlug(apkmirrorPath, version, { page });
-    return url;
+    return await resolveApkmirrorReleaseSlug(apkmirrorPath, version, { page });
   } finally {
     await browser.close();
   }
@@ -916,7 +1057,7 @@ async function resolveApkmirrorUrlViaCurl(apkmirrorPath, version, priorities) {
     page1Url = await resolveApkmirrorReleaseSlug(apkmirrorPath, version);
   } catch (slugErr) {
     if (!slugErr.message.includes('403')) throw slugErr;
-    console.error(`[apkmirror-scraper] /all-versions/ blocked by Cloudflare; retrying with Chromium`);
+    console.error('[apkmirror-scraper] /all-versions/ blocked by Cloudflare; retrying with Chromium');
     page1Url = await resolveApkmirrorReleaseSlugViaChromium(apkmirrorPath, version);
   }
   console.error(`[apkmirror-scraper] Page 1 (curl): ${page1Url}`);
@@ -925,7 +1066,6 @@ async function resolveApkmirrorUrlViaCurl(apkmirrorPath, version, priorities) {
   const $1 = htmlParser.load(await resp1.text());
 
   const variantHref = selectVariant($1, priorities);
-
   const page2Url = `https://www.apkmirror.com${variantHref}`;
   console.error(`[apkmirror-scraper] Page 2 (curl): ${page2Url}`);
   const resp2 = await apkmirrorFetch(page2Url, cookies, page1Url);
@@ -968,23 +1108,20 @@ async function resolveApkmirrorUrlViaPlaywright(apkmirrorPath, version, prioriti
     const page1Url = await resolveApkmirrorReleaseSlug(apkmirrorPath, version, { page });
     console.error(`[apkmirror-scraper] Page 1 (PW): ${page1Url}`);
     await navigateApkmirror(page, page1Url);
-    const html1 = await page.content();
-    const $1 = htmlParser.load(html1);
+    const $1 = htmlParser.load(await page.content());
     const variantHref = selectVariant($1, priorities);
 
     const page2Url = `https://www.apkmirror.com${variantHref}`;
     console.error(`[apkmirror-scraper] Page 2 (PW): ${page2Url}`);
     await navigateApkmirror(page, page2Url);
-    const html2 = await page.content();
-    const $2 = htmlParser.load(html2);
+    const $2 = htmlParser.load(await page.content());
     const downloadButtonHref = $2('a.downloadButton[href]').attr('href');
     if (!downloadButtonHref) throw new Error('Download button not found on APKMirror variant page');
 
     const page3Url = `https://www.apkmirror.com${downloadButtonHref}`;
     console.error(`[apkmirror-scraper] Page 3 (PW): ${page3Url}`);
     await navigateApkmirror(page, page3Url);
-    const html3 = await page.content();
-    const $3 = htmlParser.load(html3);
+    const $3 = htmlParser.load(await page.content());
     const finalHref =
       $3('#download-link[href]').attr('href') ||
       $3('a[rel=nofollow][href*="download.php"]').attr('href');
@@ -1009,8 +1146,8 @@ async function resolveApkmirrorUrl(apkmirrorPath, version) {
     return await resolveApkmirrorUrlViaCurl(apkmirrorPath, version, priorities);
   } catch (e) {
     if (e.message.includes('403')) {
-      console.error(`[apkmirror-scraper] curl blocked by Cloudflare, switching to Playwright`);
-      return await resolveApkmirrorUrlViaPlaywright(apkmirrorPath, version, priorities);
+      console.error('[apkmirror-scraper] curl blocked by Cloudflare, switching to Playwright');
+      return resolveApkmirrorUrlViaPlaywright(apkmirrorPath, version, priorities);
     }
     throw e;
   }
@@ -1049,14 +1186,20 @@ async function tryOtherApkpureVariants(packageId, version, outputDir, tried, opt
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// Main Download Orchestrator
+// ---------------------------------------------------------------------------
+
 async function download(packageId, version, outputDir, opts = {}) {
   const cacheDir = opts.cacheDir || process.env.URL_CACHE_DIR
     || path.join(require('node:os').homedir(), '.cache', 'auto-morphe-builder', 'urls');
   const fresh = opts.fresh !== undefined ? opts.fresh : /^(1|true)$/i.test(process.env.FRESH_DOWNLOAD || '');
+
   function remember(url, source) {
     try { saveCachedUrl(packageId, version, url, source, cacheDir); }
     catch (error) { console.error(`[url-cache] Could not persist URL: ${error.message}`); }
   }
+
   if (!fs.existsSync(outputDir)) {
     fs.mkdirSync(outputDir, { recursive: true });
   }
@@ -1124,7 +1267,7 @@ async function download(packageId, version, outputDir, opts = {}) {
     }
   }
 
-  // Google Play first; preserve the existing URL/resolver chain on any failure.
+  // 1. Google Play (goopdl) first when enabled.
   try {
     const played = await downloadWithGoopdl(packageId, version, outputDir, { resolveVersionCode: resolveGooglePlayVersionCode, ...opts });
     if (acceptMinSdk(played, 'goopdl')) return played;
@@ -1132,7 +1275,7 @@ async function download(packageId, version, outputDir, opts = {}) {
     console.error(`[goopdl] ${error.message}; trying existing sources`);
   }
 
-  // The exact build the patch list names, before any cached or listed URL.
+  // 2. Exact build listed by patch metadata.
   const exactArch = config.preferred_arch || 'arm64-v8a';
   const exactCodes = apkpureExact.patchListCodes(packageId, version, exactArch);
   checkBudget();
@@ -1156,7 +1299,7 @@ async function download(packageId, version, outputDir, opts = {}) {
     }
   }
 
-  // Step 1: Check URL cache
+  // 3. URL cache.
   checkBudget();
   const cachedUrl = fresh ? null : getCachedUrl(packageId, version, cacheDir);
   if (cachedUrl && !wasRejected(cachedUrl.url)) {
@@ -1179,7 +1322,7 @@ async function download(packageId, version, outputDir, opts = {}) {
     }
   }
 
-  // Step 2: Check patches.json for existing URL
+  // 4. Existing URL in config.json / patches.json.
   checkBudget();
   const existingUrl = fresh ? null : loadExistingUrl(process.env.APK_BUILD_ID || packageId, version);
   if (existingUrl && !wasRejected(existingUrl)) {
@@ -1199,7 +1342,7 @@ async function download(packageId, version, outputDir, opts = {}) {
     }
   }
 
-  // Step 3: Try parallel resolution
+  // 5. Parallel resolution across configured sources.
   checkBudget();
   console.error(`[download] Starting parallel resolution for ${packageId} v${version}`);
   let triedApkpureVariants = false;
@@ -1233,84 +1376,104 @@ async function download(packageId, version, outputDir, opts = {}) {
     console.error(`[download] Parallel resolution failed: ${e.message}`);
   }
 
-  // Step 4: Fallback to sequential (existing behavior)
-  console.error(`[download] Falling back to sequential resolution`);
-
-  checkBudget();
-  if (triedApkpureVariants) {
-    console.error('[apkeep] Skipped: APKPure\'s variants were already tried');
-  } else {
-    console.error(`[apkeep] Attempting download for ${packageId} v${version}`);
-    try {
-      const result = await downloadWithApkeep(packageId, version, outputDir);
-      const url = result.url || `apkeep:${packageId}@${version}`;
-      if (acceptMinSdk(result, 'apkeep')) {
-        remember(url, 'apkeep');
-        return result;
-      }
-    } catch (e) {
-      console.error(`[apkeep] Failed: ${e.message}`);
-    }
-  }
+  // 6. Sequential fallback: APKMirror -> APKPure -> Uptodown -> APKCombo
+  //    (rotated per packageId when source sharding is enabled).
+  const shardingOn = opts.sourceSharding !== undefined
+    ? Boolean(opts.sourceSharding)
+    : isSourceShardingEnabled();
+  const seqOrder = getShardedOrder(packageId, DEFAULT_SHARD_ORDER, shardingOn);
+  console.error(`[download] Falling back to sequential resolution (${seqOrder.join(' -> ')})`);
 
   const hasPath = Boolean(getApkmirrorPath(packageId));
-  if (!hasPath) {
-    console.error(`[apkmirror] Skipped: no apkmirror_path for ${packageId}`);
-  }
-
-  checkBudget();
-  if (!hasPath) {
-    // already logged above
-  } else if (!hasApkmirrorApiCreds()) {
-    console.error('[apkmirror-api] Skipped: APKMIRROR_API_USER/PASS not set');
-  } else {
-    try {
-      const result = await downloadWithApkmirrorApi(packageId, version, outputDir);
-      if (acceptMinSdk(result, 'apkmirror-api')) {
-        remember(result.url, 'apkmirror-api');
-        return result;
-      }
-    } catch (e) {
-      console.error(`[apkmirror-api] Failed: ${e.message}`);
-    }
-  }
-
-  // Try APKMirror Playwright
-  checkBudget();
   let lastError;
-  if (hasPath) {
-    console.error(`[apkmirror] Starting APKMirror Playwright fallback...`);
-    try {
-      const result = await downloadWithApkmirror(packageId, version, outputDir);
-      if (acceptMinSdk(result, 'apkmirror')) {
-        remember(result.url, 'apkmirror');
-        return result;
-      }
-    } catch (e) {
-      console.error(`[apkmirror] Failed: ${e.message}`);
-      lastError = e;
-    }
-  }
 
-  // Try Uptodown - absolute last resort when configured
-  checkBudget();
-  if (getUptodownUrl(packageId)) {
-    console.error(`[uptodown] Attempting fallback download for ${packageId} v${version}`);
-    try {
-      const { url: uptodownUrl } = await resolveUptodownUrl(packageId, version);
-      const result = await downloadWithUrl(uptodownUrl, outputDir, packageId, version, opts);
-      if (acceptMinSdk(result, 'uptodown', { url: uptodownUrl })) {
-        remember(uptodownUrl, 'uptodown');
-        return { ...result, source: 'uptodown', url: uptodownUrl };
+  for (const sourceKey of seqOrder) {
+    checkBudget();
+
+    if (sourceKey === 'apkmirror') {
+      if (!hasPath) {
+        console.error(`[apkmirror] Skipped: no apkmirror_path for ${packageId}`);
+        continue;
       }
-    } catch (e) {
-      console.error(`[uptodown] Failed: ${e.message}`);
-      lastError = e;
+      if (hasApkmirrorApiCreds()) {
+        try {
+          const result = await downloadWithApkmirrorApi(packageId, version, outputDir);
+          if (acceptMinSdk(result, 'apkmirror-api')) {
+            remember(result.url, 'apkmirror-api');
+            return result;
+          }
+        } catch (e) {
+          console.error(`[apkmirror-api] Failed: ${e.message}`);
+        }
+      } else {
+        console.error('[apkmirror-api] Skipped: APKMIRROR_API_USER/PASS not set');
+      }
+
+      checkBudget();
+      console.error('[apkmirror] Starting APKMirror Playwright fallback...');
+      try {
+        const result = await downloadWithApkmirror(packageId, version, outputDir);
+        if (acceptMinSdk(result, 'apkmirror')) {
+          remember(result.url, 'apkmirror');
+          return result;
+        }
+      } catch (e) {
+        console.error(`[apkmirror] Failed: ${e.message}`);
+        lastError = e;
+      }
+    } else if (sourceKey === 'apkeep') {
+      if (triedApkpureVariants) {
+        console.error('[apkeep] Skipped: APKPure\'s variants were already tried');
+        continue;
+      }
+      console.error(`[apkeep] Attempting download for ${packageId} v${version}`);
+      try {
+        const result = await downloadWithApkeep(packageId, version, outputDir);
+        const url = result.url || `apkeep:${packageId}@${version}`;
+        if (acceptMinSdk(result, 'apkeep')) {
+          remember(url, 'apkeep');
+          return result;
+        }
+      } catch (e) {
+        console.error(`[apkeep] Failed: ${e.message}`);
+        lastError = e;
+      }
+    } else if (sourceKey === 'uptodown') {
+      if (!getUptodownUrl(packageId)) continue;
+      console.error(`[uptodown] Attempting fallback download for ${packageId} v${version}`);
+      try {
+        const { url: uptodownUrl } = await resolveUptodownUrl(packageId, version);
+        const result = await downloadWithUrl(uptodownUrl, outputDir, packageId, version, opts);
+        if (acceptMinSdk(result, 'uptodown', { url: uptodownUrl })) {
+          remember(uptodownUrl, 'uptodown');
+          return { ...result, source: 'uptodown', url: uptodownUrl };
+        }
+      } catch (e) {
+        console.error(`[uptodown] Failed: ${e.message}`);
+        lastError = e;
+      }
+    } else if (sourceKey === 'apkcombo') {
+      console.error(`[apkcombo] Attempting fallback download for ${packageId} v${version}`);
+      try {
+        const { url: apkcomboUrl } = await resolveApkcomboUrl(packageId, version);
+        const result = await downloadWithUrl(apkcomboUrl, outputDir, packageId, version, opts);
+        if (acceptMinSdk(result, 'apkcombo', { url: apkcomboUrl })) {
+          remember(apkcomboUrl, 'apkcombo');
+          return { ...result, source: 'apkcombo', url: apkcomboUrl };
+        }
+      } catch (e) {
+        console.error(`[apkcombo] Failed: ${e.message}`);
+        lastError = e;
+      }
     }
   }
 
   throw finalError(lastError || new Error(`No source produced a usable ${packageId} ${version}${hasPath ? '' : ' (APKMirror skipped: no apkmirror_path)'}`));
 }
+
+// ---------------------------------------------------------------------------
+// CLI Entrypoint
+// ---------------------------------------------------------------------------
 
 async function main() {
   const args = parseArgs();
@@ -1334,11 +1497,7 @@ async function main() {
     console.log(JSON.stringify(result, null, 2));
     process.exit(0);
   } catch (e) {
-    const errorResult = {
-      success: false,
-      error: e.message
-    };
-
+    const errorResult = { success: false, error: e.message };
     console.error(`Download failed: ${e.message}`);
     console.log(JSON.stringify(errorResult));
     process.exit(1);
@@ -1372,5 +1531,8 @@ module.exports = {
   downloadWithUrl,
   downloadWithApkeep,
   downloadViaPlaywright,
+  isSourceShardingEnabled,
+  getShardedOrder,
   SOURCE_PRIORITY,
+  DEFAULT_SHARD_ORDER,
 };
