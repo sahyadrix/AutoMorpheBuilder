@@ -115,7 +115,7 @@ describe('buildAdditionalSettings', () => {
     expect(s.appName).toBe('YouTube');
     expect(s.fallbackToOlderReleases).toBe(true);
     expect(s.refreshBeforeDownload).toBe(true);
-    expect(s.verifyLatestTag).toBe(false);
+    expect(s.verifyLatestTag).toBe(true);
   });
 
   test('appends exact version boundary when exact mode is enabled', () => {
@@ -155,7 +155,7 @@ describe('obtainiumUrlFor', () => {
     expect(settings.filterReleaseTitlesByRegEx).toBe('^youtube');
     expect(settings.fallbackToOlderReleases).toBe(true);
     expect(settings.refreshBeforeDownload).toBe(true);
-    expect(settings.verifyLatestTag).toBe(false);
+    expect(settings.verifyLatestTag).toBe(true);
   });
 });
 
@@ -282,7 +282,7 @@ describe('CLI integration --check mode', () => {
         expect(settings.appName).toBe(displayNameFor(entry));
         expect(settings.fallbackToOlderReleases).toBe(true);
         expect(settings.refreshBeforeDownload).toBe(true);
-        expect(settings.verifyLatestTag).toBe(false);
+        expect(settings.verifyLatestTag).toBe(true);
       }
 
       // Confirm --check passes against the recorded repository in README.md.
