@@ -10,7 +10,7 @@ on:
   pull_request:
     branches: [main, dev]
   # Automated daily scan at 06:00 UTC (11:30 AM IST) — staggered from
-  # morphe-build (00:15, 08:15, and 16:15 UTC) to avoid runner contention.
+  # morphe-build (01:55, 09:55, and 17:55 UTC) to avoid runner contention.
   schedule:
     - cron: '0 6 * * *'
 
