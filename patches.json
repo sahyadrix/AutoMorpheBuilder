@@ -253,7 +253,7 @@
       "Content-type filter": true,
       "Copy text": true,
       "Custom Feeds sidebar row": true,
-      "Custom branding name for Reddit": true,
+      "Custom branding name for Reddit": false,
       "Custom font": true,
       "Customize navigation bar": true,
       "Customize post layout": true,
