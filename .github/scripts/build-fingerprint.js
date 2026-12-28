@@ -24,23 +24,39 @@ function outputToolPins(text) {
     .map((m) => `${m[1]}  ${m[2]}\n`).join('');
 }
 
+// Strip full-line YAML comments and blank lines so readability edits don't force rebuilds.
+function stripYamlComments(text) {
+  return text
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== '' && !line.trimStart().startsWith('#'))
+    .join('\n');
+}
+
 function pipelineDigest(root = path.resolve(__dirname, '../..')) {
   const files = ['package-lock.json', '.github/workflows/morphe-build.yml'];
+  const ignoredFiles = new Set([
+    'check-agents-doc.js',
+    'generate-readme-tables.js',
+    'apk-signers.json',
+  ]);
   function visit(dir) {
     if (!fs.existsSync(path.join(root, dir))) return;
     for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
       if (['__tests__', 'fixtures'].includes(entry.name)) continue;
       const file = `${dir}/${entry.name}`;
       if (entry.isDirectory()) visit(file);
-      else if (/\.(js|sh|json)$/.test(entry.name)
-        && !['check-agents-doc.js', 'generate-readme-tables.js'].includes(entry.name)) files.push(file);
+      else if (/\.(js|sh|json)$/.test(entry.name) && !ignoredFiles.has(entry.name)) files.push(file);
     }
   }
   for (const dir of ['src', '.github/scripts', 'scripts']) visit(dir);
   const hash = crypto.createHash('sha256').update(`epoch:${REBUILD_EPOCH}\0`)
     .update(outputToolPins(fs.readFileSync(path.join(root, 'checksums/tools.sha256'), 'utf8')));
   for (const file of files.sort()) {
-    hash.update(file).update('\0').update(fs.readFileSync(path.join(root, file))).update('\0');
+    const raw = fs.readFileSync(path.join(root, file));
+    const content = file === '.github/workflows/morphe-build.yml'
+      ? stripYamlComments(raw.toString('utf8'))
+      : raw;
+    hash.update(file).update('\0').update(content).update('\0');
   }
   return hash.digest('hex');
 }
