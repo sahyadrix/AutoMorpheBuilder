@@ -11,7 +11,8 @@
  *      and uses least-privilege permissions (`actions: write`, `contents: read`).
  *   2. Retention defaults (`KEEP_SUCCESS: 2`, `KEEP_FAILED_DAYS: 7`,
  *      `MAX_TOTAL_RUNS: 60`) and `DRY_RUN` are wired via env.
- *   3. Failed runs (`failure`, `cancelled`, `timed_out`) > 7 days old are deleted.
+ *   3. Failed runs (`failure`, `timed_out`) > 7 days old are deleted;
+ *      `cancelled` runs are always deleted immediately.
  *   4. Multiple failed runs < 7 days old for the same workflow keep only the newest 1.
  *   5. Different workflows each keep their own newest failed run.
  *   6. `MAX_TOTAL_RUNS` trims the oldest remaining completed runs while skipping
@@ -129,17 +130,17 @@ describe('cleanup-runs.yml configuration', () => {
 // ---------------------------------------------------------------------------
 
 describe('selectRunsToDelete', () => {
-  test('exports expected defaults and treats failure, cancelled, and timed_out as failed', () => {
+  test('exports expected defaults and treats only failure and timed_out as kept failed runs', () => {
     expect(DEFAULT_KEEP_SUCCESS).toBe(2);
     expect(DEFAULT_KEEP_FAILED_DAYS).toBe(7);
     expect(DEFAULT_MAX_TOTAL_RUNS).toBe(60);
-    expect([...FAILED_CONCLUSIONS].sort()).toEqual(['cancelled', 'failure', 'timed_out']);
+    expect([...FAILED_CONCLUSIONS].sort()).toEqual(['failure', 'timed_out']);
   });
 
-  test('deletes failed runs older than 7 days (failure, cancelled, timed_out)', () => {
+  test('deletes failed runs older than 7 days and deletes cancelled runs immediately', () => {
     const runs = [
       makeRun({ id: 1, conclusion: 'failure', created_at: daysAgo(7.1) }),
-      makeRun({ id: 2, conclusion: 'cancelled', created_at: daysAgo(10) }),
+      makeRun({ id: 2, conclusion: 'cancelled', created_at: daysAgo(0.5) }), // delete immediately
       makeRun({ id: 3, conclusion: 'timed_out', created_at: daysAgo(14) }),
       makeRun({ id: 4, conclusion: 'success', created_at: daysAgo(1) }),
       makeRun({ id: 5, conclusion: 'success', created_at: daysAgo(2) }),
@@ -152,17 +153,18 @@ describe('selectRunsToDelete', () => {
     expect(kept.map((r) => r.id).sort((a, b) => a - b)).toEqual([4, 5]);
   });
 
-  test('keeps only the single newest failed run < 7 days for the same workflow', () => {
+  test('keeps only the single newest failure/timed_out < 7 days and never keeps cancelled', () => {
     const runs = [
+      makeRun({ id: 9, workflow_id: 1, name: 'Build', conclusion: 'cancelled', created_at: daysAgo(0.1) }), // delete (cancelled never occupies failed slot)
       makeRun({ id: 10, workflow_id: 1, name: 'Build', conclusion: 'timed_out', created_at: daysAgo(0.5) }), // keep (newest fail)
       makeRun({ id: 11, workflow_id: 1, name: 'Build', conclusion: 'failure', created_at: daysAgo(2) }), // delete (older dup)
-      makeRun({ id: 12, workflow_id: 1, name: 'Build', conclusion: 'cancelled', created_at: daysAgo(4) }), // delete (older dup)
+      makeRun({ id: 12, workflow_id: 1, name: 'Build', conclusion: 'cancelled', created_at: daysAgo(4) }), // delete (cancelled)
       makeRun({ id: 13, workflow_id: 1, name: 'Build', conclusion: 'failure', created_at: daysAgo(6) }), // delete (older dup)
     ];
 
     const { toDelete, kept } = selectRunsToDelete(runs, { nowMs: NOW_MS });
     expect(kept.map((r) => r.id)).toEqual([10]);
-    expect(toDelete.map((r) => r.id).sort((a, b) => a - b)).toEqual([11, 12, 13]);
+    expect(toDelete.map((r) => r.id).sort((a, b) => a - b)).toEqual([9, 11, 12, 13]);
   });
 
   test('keeps each workflow its own newest failed run within 7 days', () => {
@@ -174,8 +176,8 @@ describe('selectRunsToDelete', () => {
       makeRun({ id: 30, workflow_id: 20, name: 'CI', conclusion: 'timed_out', created_at: daysAgo(2) }), // keep
       makeRun({ id: 31, workflow_id: 20, name: 'CI', conclusion: 'failure', created_at: daysAgo(5) }), // delete
       // Workflow C (no workflow_id — grouped by name)
-      makeRun({ id: 40, workflow_id: undefined, name: 'Update Patches', conclusion: 'cancelled', created_at: daysAgo(0.2) }), // keep
-      makeRun({ id: 41, workflow_id: undefined, name: 'Update Patches', conclusion: 'failure', created_at: daysAgo(1.5) }), // delete
+      makeRun({ id: 40, workflow_id: undefined, name: 'Update Patches', conclusion: 'failure', created_at: daysAgo(0.2) }), // keep
+      makeRun({ id: 41, workflow_id: undefined, name: 'Update Patches', conclusion: 'cancelled', created_at: daysAgo(0.1) }), // delete
     ];
 
     const { toDelete, kept } = selectRunsToDelete(runs, { nowMs: NOW_MS });

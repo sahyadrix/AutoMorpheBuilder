@@ -12,10 +12,12 @@
  *      `GITHUB_RUN_ID`).
  *   2. Per workflow, keep the newest `KEEP_SUCCESS` (default `2`) runs with
  *      conclusion `success`.
- *   3. Treat `failure`, `cancelled`, and `timed_out` as failed runs:
+ *   3. Treat `failure` and `timed_out` as failed runs:
  *        - Delete any failed run older than `KEEP_FAILED_DAYS` (default `7`) days.
  *        - Within the last `KEEP_FAILED_DAYS` days, keep only the single most
  *          recent failed run per workflow (deduplicating repeated failures).
+ *      Other non-success conclusions (`cancelled`, `skipped`, `neutral`, etc.)
+ *      are deleted immediately on cleanup.
  *   4. After age-based and failed-run filtering, if the remaining completed
  *      runs still exceed `MAX_TOTAL_RUNS` (default `60`), delete the oldest
  *      redundant completed runs until the retained count is `<= MAX_TOTAL_RUNS`.
@@ -29,8 +31,8 @@
 // 1. Constants & Config Helpers
 // ---------------------------------------------------------------------------
 
-/** @constant {Set<string>} Conclusions treated as failed/error runs. */
-const FAILED_CONCLUSIONS = new Set(['failure', 'cancelled', 'timed_out']);
+/** @constant {Set<string>} Conclusions treated as failed runs (keep 1 newest < KEEP_FAILED_DAYS). */
+const FAILED_CONCLUSIONS = new Set(['failure', 'timed_out']);
 
 /** @constant {number} Milliseconds in one day. */
 const MS_PER_DAY = 86_400_000;
