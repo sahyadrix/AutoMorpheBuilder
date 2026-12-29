@@ -130,6 +130,7 @@ function createdAtMs(run) {
  * @param {number} [opts.keepFailedDays=DEFAULT_KEEP_FAILED_DAYS]
  * @param {number} [opts.maxTotalRuns=DEFAULT_MAX_TOTAL_RUNS]
  * @param {string|number|null} [opts.currentRunId=null] Active run ID never deleted.
+ * @param {string|null} [opts.selfWorkflowName=null] If provided, reserves 1 slot in that workflow for `currentRunId`.
  * @param {number} [opts.nowMs=Date.now()] Current timestamp (ms) for age checks.
  * @returns {{ toDelete: Array<object>, kept: Array<object>, skippedActive: Array<object> }}
  */
@@ -140,6 +141,7 @@ function selectRunsToDelete(runs, opts = {}) {
   const currentRunId = opts.currentRunId != null && String(opts.currentRunId).trim() !== ''
     ? String(opts.currentRunId).trim()
     : null;
+  const selfWorkflowName = opts.selfWorkflowName ? String(opts.selfWorkflowName).trim() : null;
   const nowMs = opts.nowMs ?? Date.now();
   const maxFailedAgeMs = keepFailedDays * MS_PER_DAY;
 
@@ -177,13 +179,19 @@ function selectRunsToDelete(runs, opts = {}) {
 
   const keepIds = new Set();
 
+  // When running inside the cleanup workflow itself, reserve 1 success slot for
+  // currentRunId so total visible cleanup runs stay at <= keepSuccess after finish.
+  const reserveSelfSlot = Boolean(currentRunId !== null && selfWorkflowName);
+
   for (const wfRuns of byWorkflow.values()) {
+    const isSelfWorkflow = reserveSelfSlot && wfRuns.some((r) => r.name === selfWorkflowName);
+    const wfKeepSuccess = isSelfWorkflow ? Math.max(0, keepSuccess - 1) : keepSuccess;
     let successKept = 0;
     let recentFailureKept = false;
 
     for (const run of wfRuns) {
       if (run.conclusion === 'success') {
-        if (successKept < keepSuccess) {
+        if (successKept < wfKeepSuccess) {
           keepIds.add(String(run.id));
           successKept += 1;
         }
@@ -442,6 +450,10 @@ async function runCleanup(opts = {}) {
     ? Boolean(opts.onlyWhenExceeded)
     : parseBoolean(process.env.ONLY_WHEN_EXCEEDED);
 
+  const selfWorkflowName = opts.selfWorkflowName !== undefined
+    ? opts.selfWorkflowName
+    : (process.env.GITHUB_WORKFLOW || 'Cleanup workflow runs');
+
   // Fast gate for workflow_run events: leave other workflows untouched until
   // completed runs > MAX_TOTAL_RUNS, but still self-prune older cleanup runs.
   if (onlyWhenExceeded) {
@@ -453,7 +465,7 @@ async function runCleanup(opts = {}) {
       );
       const selfRuns = await listSelfCompletedRuns(repo, token, { fetchImpl: opts.fetchImpl });
       const selfPlan = selectRunsToDelete(selfRuns, {
-        keepSuccess,
+        keepSuccess: currentRunId != null ? Math.max(0, keepSuccess - 1) : keepSuccess,
         keepFailedDays,
         maxTotalRuns,
         currentRunId,
@@ -485,6 +497,7 @@ async function runCleanup(opts = {}) {
     keepFailedDays,
     maxTotalRuns,
     currentRunId,
+    selfWorkflowName,
     nowMs: opts.nowMs,
   });
 

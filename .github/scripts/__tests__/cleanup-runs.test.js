@@ -206,6 +206,27 @@ describe('selectRunsToDelete', () => {
     expect(toDelete.map((r) => r.id).sort((a, b) => a - b)).toEqual([4, 5]);
   });
 
+  test('reserves 1 success slot for currentRunId on Cleanup workflow runs only', () => {
+    const runs = [
+      makeRun({ id: 900, workflow_id: 77, name: 'Cleanup workflow runs', status: 'in_progress', conclusion: null, created_at: daysAgo(0) }),
+      makeRun({ id: 901, workflow_id: 77, name: 'Cleanup workflow runs', conclusion: 'success', created_at: daysAgo(0.1) }), // keep #1 (prior)
+      makeRun({ id: 902, workflow_id: 77, name: 'Cleanup workflow runs', conclusion: 'success', created_at: daysAgo(0.2) }), // delete (current run becomes #2)
+      makeRun({ id: 101, workflow_id: 1, name: 'Build Morphe-patched apps', conclusion: 'success', created_at: daysAgo(1) }), // keep #1
+      makeRun({ id: 102, workflow_id: 1, name: 'Build Morphe-patched apps', conclusion: 'success', created_at: daysAgo(2) }), // keep #2
+      makeRun({ id: 103, workflow_id: 1, name: 'Build Morphe-patched apps', conclusion: 'success', created_at: daysAgo(3) }), // delete
+    ];
+
+    const { toDelete, kept } = selectRunsToDelete(runs, {
+      keepSuccess: 2,
+      currentRunId: 900,
+      selfWorkflowName: 'Cleanup workflow runs',
+      nowMs: NOW_MS,
+    });
+
+    expect(kept.map((r) => r.id).sort((a, b) => a - b)).toEqual([101, 102, 901]);
+    expect(toDelete.map((r) => r.id).sort((a, b) => a - b)).toEqual([103, 902]);
+  });
+
   test('returns empty arrays for empty input', () => {
     expect(selectRunsToDelete([], { nowMs: NOW_MS })).toEqual({
       toDelete: [],
@@ -330,10 +351,12 @@ describe('runCleanup', () => {
     });
 
     expect(result.skipped).toBe(true);
-    expect(result.kept).toBe(2);
-    expect(result.deleted.sort((a, b) => a - b)).toEqual([203, 204]);
+    // Reserves 1 slot for currentRunId (200), keeping 1 prior success (201) -> 2 visible after finish.
+    expect(result.kept).toBe(1);
+    expect(result.deleted.sort((a, b) => a - b)).toEqual([202, 203, 204]);
     expect(calls.some((c) => c.url.includes('/actions/runs?per_page=100'))).toBe(false);
     expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.url).sort()).toEqual([
+      'https://api.github.com/repos/sahyadrix/AutoMorpheBuilder/actions/runs/202',
       'https://api.github.com/repos/sahyadrix/AutoMorpheBuilder/actions/runs/203',
       'https://api.github.com/repos/sahyadrix/AutoMorpheBuilder/actions/runs/204',
     ]);
