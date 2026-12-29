@@ -62,6 +62,13 @@
     ],
     "subject": "CN=lemon, O=bytedance"
   },
+  "com.maxmpz.equalizer": {
+    "seen": "build-1035-bundle-play",
+    "sha256": [
+      "f6355bdd54f8cedd64f9f6e9813bb0b55a2ac24b82b461e99f86db336ee64255"
+    ],
+    "subject": "CN=Maxim Petrov, OU=Unknown, O=Maxim Petrov, L=Mytischi, ST=Moscow Reg., C=RU"
+  },
   "com.reddit.frontpage": {
     "seen": "2026.45.0",
     "sha256": [
