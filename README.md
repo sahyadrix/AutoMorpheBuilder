@@ -6,12 +6,58 @@
 
 **Automated GitHub Actions pipeline that builds, signs, and publishes Obtainium-ready Android APKs using [Morphe patches](https://github.com/MorpheApp/morphe-patches), [morphe-desktop](https://github.com/MorpheApp/morphe-desktop), and [APKEditor](https://github.com/REAndroid/APKEditor).**
 
-[![CI](https://img.shields.io/github/actions/workflow/status/sahyadrix/AutoMorpheBuilder/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/sahyadrix/AutoMorpheBuilder/actions/workflows/ci.yml)
-[![CodeQL](https://img.shields.io/github/actions/workflow/status/sahyadrix/AutoMorpheBuilder/codeql.yml?branch=main&style=flat-square&label=CodeQL)](https://github.com/sahyadrix/AutoMorpheBuilder/actions/workflows/codeql.yml)
-[![Build](https://img.shields.io/github/actions/workflow/status/sahyadrix/AutoMorpheBuilder/morphe-build.yml?branch=main&style=flat-square&label=Build)](https://github.com/sahyadrix/AutoMorpheBuilder/actions/workflows/morphe-build.yml)
-[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)](LICENSE)
-[![GitHub stars](https://img.shields.io/github/stars/sahyadrix/AutoMorpheBuilder?style=flat-square)](https://github.com/sahyadrix/AutoMorpheBuilder)
-[![GitHub forks](https://img.shields.io/github/forks/sahyadrix/AutoMorpheBuilder?style=flat-square)](https://github.com/sahyadrix/AutoMorpheBuilder/forks)
+<!-- Live status & repo badges (adaptive light/dark via <picture> + Shields.io style=flat) -->
+<p align="center">
+  <a href="https://github.com/sahyadrix/AutoMorpheBuilder/actions/workflows/ci.yml">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/github/actions/workflow/status/sahyadrix/AutoMorpheBuilder/ci.yml?branch=main&amp;style=flat&amp;label=CI&amp;labelColor=0f172a&amp;logo=githubactions&amp;logoColor=38bdf8" />
+      <source media="(prefers-color-scheme: light)" srcset="https://img.shields.io/github/actions/workflow/status/sahyadrix/AutoMorpheBuilder/ci.yml?branch=main&amp;style=flat&amp;label=CI&amp;labelColor=e2e8f0&amp;logo=githubactions&amp;logoColor=0369a1" />
+      <img alt="CI" src="https://img.shields.io/github/actions/workflow/status/sahyadrix/AutoMorpheBuilder/ci.yml?branch=main&amp;style=flat&amp;label=CI&amp;labelColor=0f172a&amp;logo=githubactions&amp;logoColor=38bdf8" />
+    </picture>
+  </a>
+  <a href="https://github.com/sahyadrix/AutoMorpheBuilder/actions/workflows/codeql.yml">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/github/actions/workflow/status/sahyadrix/AutoMorpheBuilder/codeql.yml?branch=main&amp;style=flat&amp;label=CodeQL&amp;labelColor=0f172a&amp;logo=github&amp;logoColor=22d3ee" />
+      <source media="(prefers-color-scheme: light)" srcset="https://img.shields.io/github/actions/workflow/status/sahyadrix/AutoMorpheBuilder/codeql.yml?branch=main&amp;style=flat&amp;label=CodeQL&amp;labelColor=e2e8f0&amp;logo=github&amp;logoColor=0e7490" />
+      <img alt="CodeQL" src="https://img.shields.io/github/actions/workflow/status/sahyadrix/AutoMorpheBuilder/codeql.yml?branch=main&amp;style=flat&amp;label=CodeQL&amp;labelColor=0f172a&amp;logo=github&amp;logoColor=22d3ee" />
+    </picture>
+  </a>
+  <a href="https://github.com/sahyadrix/AutoMorpheBuilder/actions/workflows/morphe-build.yml">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/github/actions/workflow/status/sahyadrix/AutoMorpheBuilder/morphe-build.yml?branch=main&amp;style=flat&amp;label=Build&amp;labelColor=0f172a&amp;logo=android&amp;logoColor=60a5fa" />
+      <source media="(prefers-color-scheme: light)" srcset="https://img.shields.io/github/actions/workflow/status/sahyadrix/AutoMorpheBuilder/morphe-build.yml?branch=main&amp;style=flat&amp;label=Build&amp;labelColor=e2e8f0&amp;logo=android&amp;logoColor=1d4ed8" />
+      <img alt="Build" src="https://img.shields.io/github/actions/workflow/status/sahyadrix/AutoMorpheBuilder/morphe-build.yml?branch=main&amp;style=flat&amp;label=Build&amp;labelColor=0f172a&amp;logo=android&amp;logoColor=60a5fa" />
+    </picture>
+  </a>
+  <a href="https://sahyadrix.github.io/AutoMorpheBuilder/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/github/actions/workflow/status/sahyadrix/AutoMorpheBuilder/pages.yml?branch=main&amp;style=flat&amp;label=Pages&amp;labelColor=0f172a&amp;logo=githubpages&amp;logoColor=a78bfa" />
+      <source media="(prefers-color-scheme: light)" srcset="https://img.shields.io/github/actions/workflow/status/sahyadrix/AutoMorpheBuilder/pages.yml?branch=main&amp;style=flat&amp;label=Pages&amp;labelColor=e2e8f0&amp;logo=githubpages&amp;logoColor=6d28d9" />
+      <img alt="Pages" src="https://img.shields.io/github/actions/workflow/status/sahyadrix/AutoMorpheBuilder/pages.yml?branch=main&amp;style=flat&amp;label=Pages&amp;labelColor=0f172a&amp;logo=githubpages&amp;logoColor=a78bfa" />
+    </picture>
+  </a>
+  <a href="LICENSE">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/badge/license-GPL--3.0-2563eb?style=flat&amp;labelColor=0f172a&amp;logo=gnu&amp;logoColor=94a3b8" />
+      <source media="(prefers-color-scheme: light)" srcset="https://img.shields.io/badge/license-GPL--3.0-2563eb?style=flat&amp;labelColor=e2e8f0&amp;logo=gnu&amp;logoColor=334155" />
+      <img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-2563eb?style=flat&amp;labelColor=0f172a&amp;logo=gnu&amp;logoColor=94a3b8" />
+    </picture>
+  </a>
+  <a href="https://github.com/sahyadrix/AutoMorpheBuilder">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/github/stars/sahyadrix/AutoMorpheBuilder?style=flat&amp;label=stars&amp;labelColor=0f172a&amp;color=0284c7&amp;logo=github&amp;logoColor=38bdf8" />
+      <source media="(prefers-color-scheme: light)" srcset="https://img.shields.io/github/stars/sahyadrix/AutoMorpheBuilder?style=flat&amp;label=stars&amp;labelColor=e2e8f0&amp;color=0284c7&amp;logo=github&amp;logoColor=0284c7" />
+      <img alt="GitHub stars" src="https://img.shields.io/github/stars/sahyadrix/AutoMorpheBuilder?style=flat&amp;label=stars&amp;labelColor=0f172a&amp;color=0284c7&amp;logo=github&amp;logoColor=38bdf8" />
+    </picture>
+  </a>
+  <a href="https://github.com/sahyadrix/AutoMorpheBuilder/forks">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/github/forks/sahyadrix/AutoMorpheBuilder?style=flat&amp;label=forks&amp;labelColor=0f172a&amp;color=7c3aed&amp;logo=git&amp;logoColor=a78bfa" />
+      <source media="(prefers-color-scheme: light)" srcset="https://img.shields.io/github/forks/sahyadrix/AutoMorpheBuilder?style=flat&amp;label=forks&amp;labelColor=e2e8f0&amp;color=7c3aed&amp;logo=git&amp;logoColor=6d28d9" />
+      <img alt="GitHub forks" src="https://img.shields.io/github/forks/sahyadrix/AutoMorpheBuilder?style=flat&amp;label=forks&amp;labelColor=0f172a&amp;color=7c3aed&amp;logo=git&amp;logoColor=a78bfa" />
+    </picture>
+  </a>
+</p>
 
 [Quick Start](SETUP.md) · [Releases & Obtainium](#releases--obtainium) · [Workflows](#workflows) · [Secrets](#required-secrets) · [Architecture](docs/architecture.md) · [Troubleshooting](docs/troubleshooting.md)
 
