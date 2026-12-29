@@ -153,6 +153,65 @@
       "branch": "main",
       "apkmirror_path": "bytedance-pte-ltd/capcut-video-editor",
       "display_name": "CapCut"
+    },
+    "com.facebook.katana": {
+      "name": "facebook",
+      "repo": "SysAdminDoc/Hushfacebook",
+      "branch": "main",
+      "apkmirror_path": "facebook-2/facebook",
+      "display_name": "Facebook"
+    },
+    "org.kustom.widget": {
+      "name": "kwgt",
+      "repo": "hxreborn/morphe-patches",
+      "branch": "main",
+      "apkmirror_path": "frank-monza/kwgt-kustom-widget-maker",
+      "display_name": "KWGT",
+      "patch_options": {
+        "GmsCore support": {
+          "microGVersion": "8"
+        }
+      }
+    },
+    "org.ungoogled.android.apps.maps.microg": {
+      "source_package": "com.google.android.apps.maps",
+      "name": "gmaps",
+      "repo": "bearinmindcat/morphe-patches",
+      "branch": "main",
+      "apkmirror_path": "google-inc/maps",
+      "display_name": "Google Maps",
+      "patch_options": {
+        "Change app name": {
+          "appName": "Google Maps"
+        }
+      }
+    },
+    "com.maxmpz.equalizer": {
+      "name": "poweramp-equalizer",
+      "repo": "hxreborn/morphe-patches",
+      "branch": "main",
+      "apkmirror_path": "maxmpz/poweramp-equalizer",
+      "display_name": "Poweramp Equalizer"
+    },
+    "dev.jz6.com.google.android.inputmethod.latin": {
+      "source_package": "com.google.android.inputmethod.latin",
+      "name": "gboard",
+      "repo": "JZ6/Flexboard",
+      "branch": "main",
+      "apkmirror_path": "google-inc/gboard",
+      "display_name": "Gboard"
+    },
+    "com.truecaller": {
+      "name": "truecaller",
+      "repo": "heval99/Heval-Morphe-Patches",
+      "branch": "main",
+      "apkmirror_path": "truecaller/truecaller-spam-call-blocker",
+      "display_name": "Truecaller",
+      "extra_patches": {
+        "MorpheApp/morphe-patches": [
+          "Disable Play Store updates"
+        ]
+      }
     }
   },
   "cli": {
