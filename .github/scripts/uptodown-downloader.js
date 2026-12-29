@@ -32,6 +32,17 @@ const FALLBACK_USER_AGENT =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
 /**
+ * Generic Uptodown store/utility subdomains that appear in nav/footer links
+ * on search pages and should never be selected as a target app.
+ */
+const IGNORED_UPTODOWN_HOSTS = new Set([
+  'uptodown-android.en.uptodown.com',
+  'uptodown-app-store.en.uptodown.com',
+  'www.en.uptodown.com',
+  'en.uptodown.com',
+]);
+
+/**
  * Return the configured Uptodown base URL override for `packageId`, or `null`.
  * Keeping this optional lets apps work without manually maintaining URLs in `config.json`.
  *
@@ -104,7 +115,7 @@ async function fetchHtml(url) {
 
 /**
  * Extract the best Uptodown app base URL (`https://<slug>.en.uptodown.com/android`)
- * from an Uptodown search results HTML page.
+ * from an Uptodown search results HTML page, ignoring Uptodown's own store links.
  *
  * @param {string} html
  * @param {string} packageId
@@ -118,10 +129,15 @@ function parseSearchBaseUrl(html, packageId) {
   $('a[href*=".en.uptodown.com/android"]').each((_, el) => {
     const href = $(el).attr('href');
     if (!href) return;
-    const match = href.match(/^(https:\/\/[a-z0-9-]+\.en\.uptodown\.com\/android)(?:\/|$)/i);
+    const match = href.match(/^(https:\/\/([a-z0-9-]+\.en\.uptodown\.com)\/android)(?:\/|$)/i);
     if (!match) return;
 
     const baseUrl = match[1];
+    const host = match[2].toLowerCase();
+
+    // Skip Uptodown's own store/header links that appear on every search page.
+    if (IGNORED_UPTODOWN_HOSTS.has(host)) return;
+
     const cardText = $(el).closest('.item, .card, li, div').text().toLowerCase();
     const isExactPkg = pkgLower && (href.toLowerCase().includes(pkgLower) || cardText.includes(pkgLower));
     candidates.push({ baseUrl, isExactPkg });
