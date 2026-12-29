@@ -22,17 +22,24 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const {
+  escapeHtml,
+  escapeShieldsSegment,
+  obtainiumBadgeUrl,
   capitalizeFirst,
   displayNameFor,
+  sortedAppEntries,
   buildAdditionalSettings,
   obtainiumUrlFor,
+  obtainiumBadgeLink,
   obtainiumRow,
   buildObtainiumTable,
+  buildObtainiumExport,
   spliceObtainiumTable,
   lineDiff,
   MARKER_OBTAINIUM_BEGIN,
   MARKER_OBTAINIUM_END,
-  OBTAINIUM_BADGE_IMG,
+  OBTAINIUM_BADGE_COLOR,
+  OBTAINIUM_EXPORT_FILE,
   REPO_AUTHOR,
 } = require('../generate-readme-tables');
 
@@ -75,9 +82,9 @@ const SAMPLE_CONFIG = {
   },
 };
 
-// Expected markdown header lines for the generated Obtainium table.
-const OBTAINIUM_HEADER = '| App | Release Tag Filter | Add to Obtainium |';
-const OBTAINIUM_SEPARATOR = '|-----|--------------------|------------------|';
+// Expected markdown header lines for the collapsible manual-setup regex table.
+const OBTAINIUM_HEADER = '| App | Release Tag Filter |';
+const OBTAINIUM_SEPARATOR = '|-----|--------------------|';
 
 /**
  * Verify an Obtainium redirect URL keeps the `obtainium://app/` prefix literal,
@@ -195,42 +202,104 @@ describe('obtainiumUrlFor', () => {
   });
 });
 
-describe('obtainiumRow', () => {
-  // Spot-check one markdown table row for label, filter code span, badge, and author.
-  test('formats markdown row with display name, filter, and badge image', () => {
-    const entry = SAMPLE_CONFIG.patch_repos['com.google.android.youtube'];
-    const row = obtainiumRow('com.google.android.youtube', entry);
-    expect(row.startsWith('| YouTube | `^youtube` | <a href="')).toBe(true);
-    expect(row).toContain(OBTAINIUM_BADGE_IMG);
-    expect(row).toContain(encodeURIComponent(REPO_AUTHOR));
+describe('escapeHtml and Shields.io helpers', () => {
+  test('escapes HTML special characters in attribute values', () => {
+    expect(escapeHtml('Image & Video <Date> "Fixer"')).toBe(
+      'Image &amp; Video &lt;Date&gt; &quot;Fixer&quot;',
+    );
   });
 
-  // Loop through every app in SAMPLE_CONFIG to confirm each generated row matches
-  // its own package ID, display name, APK filename regex, and badge image.
-  test('every sample row sets matching appName, apkFilterRegEx, and badge', () => {
+  test('escapes dashes, underscores, and URI characters for Shields.io', () => {
+    expect(escapeShieldsSegment('Foo-Bar_Baz & More')).toBe('Foo--Bar__Baz%20%26%20More');
+  });
+
+  test('builds purple for-the-badge Shields.io URLs', () => {
+    expect(obtainiumBadgeUrl('YouTube Music')).toBe(
+      `https://img.shields.io/badge/YouTube%20Music-${OBTAINIUM_BADGE_COLOR}?style=for-the-badge&logo=android&logoColor=white`,
+    );
+  });
+
+  test('sorts configured apps alphabetically by display name', () => {
+    expect(sortedAppEntries(SAMPLE_CONFIG).map((e) => e.displayName)).toEqual([
+      'Mimo',
+      'Reddit',
+      'YouTube',
+      'YouTube Music',
+    ]);
+  });
+});
+
+describe('obtainiumBadgeLink', () => {
+  test('formats compact pill badge link with escaped alt text and author', () => {
+    const entry = SAMPLE_CONFIG.patch_repos['com.google.android.youtube'];
+    const html = obtainiumBadgeLink('com.google.android.youtube', entry);
+    expect(html).toContain(obtainiumBadgeUrl('YouTube'));
+    expect(html).toContain('alt="Add YouTube to Obtainium"');
+    expect(html).toContain('height="28"');
+    expect(html).toContain(encodeURIComponent(REPO_AUTHOR));
+  });
+
+  test('every sample badge link sets matching appName, apkFilterRegEx, and pill badge', () => {
     for (const [pkgId, entry] of Object.entries(SAMPLE_CONFIG.patch_repos)) {
-      const row = obtainiumRow(pkgId, entry);
-      const hrefMatch = row.match(/href="([^"]+)"/);
+      const html = obtainiumBadgeLink(pkgId, entry);
+      const hrefMatch = html.match(/href="([^"]+)"/);
       expect(hrefMatch).not.toBeNull();
 
       const { outer, settings } = decodeObtainiumUrl(hrefMatch[1]);
       expect(outer.id).toBe(pkgId);
       expect(settings.appName).toBe(displayNameFor(entry));
       expect(settings.apkFilterRegEx).toBe(`^${entry.name}-v.*\\.apk$`);
-      expect(row).toContain(OBTAINIUM_BADGE_IMG);
+      expect(html).toContain(obtainiumBadgeUrl(displayNameFor(entry)));
     }
   });
 });
 
+describe('obtainiumRow', () => {
+  test('formats compact manual-setup filter row', () => {
+    const entry = SAMPLE_CONFIG.patch_repos['com.google.android.youtube'];
+    expect(obtainiumRow('com.google.android.youtube', entry)).toBe('| YouTube | `^youtube` |');
+    expect(obtainiumRow('com.google.android.youtube', entry, undefined, true)).toBe(
+      '| YouTube | `^youtube[ -]v[0-9]` |',
+    );
+  });
+});
+
 describe('buildObtainiumTable', () => {
-  // Confirm table structure: header line + separator line + one row per configured app.
-  test('builds header, separator, and one row per app in config', () => {
+  test('builds sorted pill badges plus collapsible manual-setup regex table', () => {
     const md = buildObtainiumTable(SAMPLE_CONFIG);
-    const lines = md.split('\n');
-    expect(lines[0]).toBe(OBTAINIUM_HEADER);
-    expect(lines[1]).toBe(OBTAINIUM_SEPARATOR);
-    // 2 header lines + 4 sample app rows = 6 lines total.
-    expect(lines).toHaveLength(2 + Object.keys(SAMPLE_CONFIG.patch_repos).length);
+    expect(md).toContain('<p align="center">');
+    expect(md).toContain('<details>');
+    expect(md).toContain('<summary><b>Manual setup: Release Tag Filters (4 apps)</b></summary>');
+    expect(md).toContain(OBTAINIUM_HEADER);
+    expect(md).toContain(OBTAINIUM_SEPARATOR);
+
+    const namesInBadges = Array.from(
+      md.matchAll(/alt="Add ([^"]+) to Obtainium"/g),
+      ([, name]) => name,
+    );
+    expect(namesInBadges).toEqual(['Mimo', 'Reddit', 'YouTube', 'YouTube Music']);
+  });
+});
+
+describe('buildObtainiumExport', () => {
+  test('builds Obtainium import JSON with sorted apps and stringified settings', () => {
+    const exported = buildObtainiumExport(SAMPLE_CONFIG, 'example-owner/demo');
+    expect(exported.apps.map((a) => a.name)).toEqual([
+      'Mimo',
+      'Reddit',
+      'YouTube',
+      'YouTube Music',
+    ]);
+    for (const app of exported.apps) {
+      expect(app.url).toBe('https://github.com/example-owner/demo/releases');
+      expect(app.author).toBe('example-owner');
+      const settings = JSON.parse(app.additionalSettings);
+      expect(Object.keys(settings)).toHaveLength(27);
+      expect(settings.appName).toBe(app.name);
+      expect(settings.fallbackToOlderReleases).toBe(true);
+      expect(settings.refreshBeforeDownload).toBe(true);
+      expect(settings.verifyLatestTag).toBe(true);
+    }
   });
 });
 
@@ -306,10 +375,13 @@ describe('CLI integration --check mode', () => {
         fs.copyFileSync(path.join(repoRoot, file), destination);
       }
 
-      // Regenerate README for a fake fork owner/repo name and verify the releases link.
+      // Regenerate README and export JSON for a fake fork owner/repo name.
       run('example-owner/renamed-builder');
       const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+      const exportPath = path.join(root, OBTAINIUM_EXPORT_FILE);
+      const exported = JSON.parse(fs.readFileSync(exportPath, 'utf8'));
       expect(readme).toContain('[Browse published releases](https://github.com/example-owner/renamed-builder/releases)');
+      expect(readme).toContain(`(${OBTAINIUM_EXPORT_FILE})`);
 
       // Extract and decode every Obtainium deep-link JSON payload in the generated README.
       const payloads = Array.from(
@@ -317,12 +389,14 @@ describe('CLI integration --check mode', () => {
         ([, payload]) => JSON.parse(decodeURIComponent(payload)),
       );
       const config = require('../../../config.json');
+      const expectedIds = sortedAppEntries(config).map((item) => item.id);
       // Mirror the generator rule: enable exact regex boundary whenever any app uses `source_package`.
       const exact = Object.values(config.patch_repos).some((entry) => entry.source_package);
-      expect(payloads.map((app) => app.id)).toEqual(Object.keys(config.patch_repos));
+      expect(payloads.map((app) => app.id)).toEqual(expectedIds);
+      expect(exported.apps.map((app) => app.id)).toEqual(expectedIds);
 
-      // Loop through every decoded app link and verify URL, author, and custom settings.
-      for (const app of payloads) {
+      // Loop through every decoded app link and exported entry to verify URL, author, and settings.
+      for (const app of [...payloads, ...exported.apps]) {
         const entry = config.patch_repos[app.id];
         const settings = JSON.parse(app.additionalSettings);
         expect(app.url).toBe('https://github.com/example-owner/renamed-builder/releases');
@@ -340,14 +414,15 @@ describe('CLI integration --check mode', () => {
       // Confirm regenerating with an empty GITHUB_REPOSITORY preserves the recorded fork.
       run('');
       expect(fs.readFileSync(path.join(root, 'README.md'), 'utf8')).toBe(readme);
+      expect(JSON.parse(fs.readFileSync(exportPath, 'utf8'))).toEqual(exported);
     } finally {
       // Always clean up the temporary directory even when an assertion fails.
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
 
-  // Confirm the committed live README.md matches config.json and keeps expected top headings.
-  test('--check exits 0 when the README is already in sync', () => {
+  // Confirm the committed live README.md and obtainium-export.json match config.json.
+  test('--check exits 0 when the README and export JSON are already in sync', () => {
     const result = require('node:child_process').spawnSync(
       process.execPath,
       [cliPath, '--check'],
@@ -366,10 +441,12 @@ describe('CLI integration --check mode', () => {
     expect(/Tested apps|AUTOGENERATED: tested-apps/.test(readme)).toBe(false);
   });
 
-  // Confirm running the generator without `--check` produces a byte-identical README.md.
-  test('non-check mode regenerates the README byte-identically (idempotent)', () => {
+  // Confirm running the generator without `--check` is byte-identical (idempotent).
+  test('non-check mode regenerates README.md and export JSON byte-identically (idempotent)', () => {
     const readmePath = path.join(repoRoot, 'README.md');
-    const original = fs.readFileSync(readmePath, 'utf8');
+    const exportPath = path.join(repoRoot, OBTAINIUM_EXPORT_FILE);
+    const originalReadme = fs.readFileSync(readmePath, 'utf8');
+    const originalExport = fs.readFileSync(exportPath, 'utf8');
     try {
       const result = require('node:child_process').spawnSync(
         process.execPath,
@@ -377,11 +454,12 @@ describe('CLI integration --check mode', () => {
         { cwd: repoRoot, encoding: 'utf8', env: { ...process.env, GITHUB_REPOSITORY: '' } },
       );
       expect(result.status).toBe(0);
-      const after = fs.readFileSync(readmePath, 'utf8');
-      expect(after).toBe(original);
+      expect(fs.readFileSync(readmePath, 'utf8')).toBe(originalReadme);
+      expect(fs.readFileSync(exportPath, 'utf8')).toBe(originalExport);
     } finally {
-      // Restore the original file so the test never leaves local edits behind.
-      fs.writeFileSync(readmePath, original);
+      // Restore originals so the test never leaves local edits behind.
+      fs.writeFileSync(readmePath, originalReadme);
+      fs.writeFileSync(exportPath, originalExport);
     }
   });
 });

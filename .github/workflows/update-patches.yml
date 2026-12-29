@@ -60,22 +60,24 @@ jobs:
           echo "::add-mask::${GH_TOKEN}"
           git config user.name "GitHub Actions"
           git config user.email "actions@github.com"
-          git add patches.json README.md
+          git add patches.json README.md obtainium-export.json
           if git diff --cached --quiet; then
             echo "::notice::No file changes; nothing to commit."
             exit 0
           fi
-          if git diff --cached --name-only | grep -qx README.md \
+          if (git diff --cached --name-only | grep -qx README.md \
+              || git diff --cached --name-only | grep -qx obtainium-export.json) \
               && git diff --cached --name-only | grep -qx patches.json; then
-            COMMIT_MSG="chore: sync patches and README tables from config.json"
-          elif git diff --cached --name-only | grep -qx README.md; then
-            COMMIT_MSG="chore: regenerate README tables from config.json"
+            COMMIT_MSG="chore: sync patches and Obtainium links from config.json"
+          elif git diff --cached --name-only | grep -qx README.md \
+              || git diff --cached --name-only | grep -qx obtainium-export.json; then
+            COMMIT_MSG="chore: regenerate Obtainium links from config.json"
           else
             COMMIT_MSG="chore: sync patches from upstream repos"
           fi
           git commit -m "$COMMIT_MSG"
           # `actions/checkout` is invoked with `persist-credentials:
-          # false` (hardening pass: 0883d8c) so the auto-provisioned
+          # false` (hardening commit 0883d8c) so the auto-provisioned
           # GITHUB_TOKEN is NOT in the runner's git credential helper.
           # Push using an inline x-access-token URL instead — the token
           # is masked above so the URL is safe to print and never lands

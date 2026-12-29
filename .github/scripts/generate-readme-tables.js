@@ -28,12 +28,34 @@
 
 const REPO = 'nxn94/AutoMorpheBuilder';
 const REPO_AUTHOR = REPO.split('/')[0];
+const OBTAINIUM_BADGE_COLOR = '7B42BC';
+const OBTAINIUM_EXPORT_FILE = 'obtainium-export.json';
 const OBTAINIUM_BADGE_IMG =
   'https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png';
 
 /* ------------------------------------------------------------------ */
-/* Display name and filter helpers                                     */
+/* Escaping, display name, sorting, and filter helpers                 */
 /* ------------------------------------------------------------------ */
+
+/** Escape text for safe use inside HTML attribute values. */
+function escapeHtml(str) {
+  return String(str)
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
+/** Escape a label segment for Shields.io static badge URLs. */
+function escapeShieldsSegment(str) {
+  const escaped = String(str).replaceAll('-', '--').replaceAll('_', '__');
+  return encodeURIComponent(escaped);
+}
+
+/** Build a compact Shields.io pill badge URL for one app. */
+function obtainiumBadgeUrl(displayName) {
+  return `https://img.shields.io/badge/${escapeShieldsSegment(displayName)}-${OBTAINIUM_BADGE_COLOR}?style=for-the-badge&logo=android&logoColor=white`;
+}
 
 /**
  * Fallback capitalisation for apps that omit `display_name`.
@@ -50,6 +72,13 @@ function displayNameFor(entry) {
     return entry.display_name;
   }
   return capitalizeFirst(entry.name);
+}
+
+/** Return configured apps sorted alphabetically by display name. */
+function sortedAppEntries(config) {
+  return Object.entries(config.patch_repos || {})
+    .map(([id, entry]) => ({ id, entry, displayName: displayNameFor(entry) }))
+    .sort((a, b) => a.displayName.localeCompare(b.displayName, 'en', { sensitivity: 'base' }));
 }
 
 /**
@@ -85,7 +114,7 @@ function buildAdditionalSettings(name, exact = false, displayName = '') {
     // Filter which GitHub release belongs to this app.
     filterReleaseTitlesByRegEx: releaseFilter(name, exact),
     filterReleaseNotesByRegEx: '',
-    // Verify GitHub's "Latest" tag.".
+    // Verify GitHub's "Latest" tag.
     verifyLatestTag: true,
     sortMethodChoice: 'date',
     useLatestAssetDateAsReleaseDate: false,
@@ -116,11 +145,11 @@ function buildAdditionalSettings(name, exact = false, displayName = '') {
 }
 
 /**
- * Build the full Obtainium redirect URL for one app, ready for `<a href="...">`.
+ * Build one Obtainium app object (shared by deep links and bulk export JSON).
  */
-function obtainiumUrlFor(packageId, name, displayName, repository = REPO, exact = false) {
+function buildObtainiumApp(packageId, name, displayName, repository = REPO, exact = false) {
   const settings = buildAdditionalSettings(name, exact, displayName);
-  const outer = {
+  return {
     id: packageId,
     url: `https://github.com/${repository}/releases`,
     author: repository.split('/')[0],
@@ -128,27 +157,67 @@ function obtainiumUrlFor(packageId, name, displayName, repository = REPO, exact 
     preferredApkIndex: 0,
     additionalSettings: JSON.stringify(settings),
   };
+}
+
+/**
+ * Build the full Obtainium redirect URL for one app, ready for `<a href="...">`.
+ */
+function obtainiumUrlFor(packageId, name, displayName, repository = REPO, exact = false) {
+  const outer = buildObtainiumApp(packageId, name, displayName, repository, exact);
   const encoded = encodeURIComponent(JSON.stringify(outer));
   return `https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/${encoded}`;
 }
 
-/** Format one markdown table row for the Obtainium table. */
-function obtainiumRow(packageId, entry, repository, exact) {
+/** Build one compact Obtainium pill badge anchor tag for an app. */
+function obtainiumBadgeLink(packageId, entry, repository, exact) {
   const displayName = displayNameFor(entry);
   const url = obtainiumUrlFor(packageId, entry.name, displayName, repository, exact);
-  const linkHtml = `<a href="${url}"><img src="${OBTAINIUM_BADGE_IMG}" alt="Add to Obtainium" height="50"></a>`;
-  return `| ${displayName} | \`${releaseFilter(entry.name, exact)}\` | ${linkHtml} |`;
+  const badgeSrc = obtainiumBadgeUrl(displayName);
+  const alt = escapeHtml(`Add ${displayName} to Obtainium`);
+  return `  <a href="${url}"><img src="${badgeSrc}" alt="${alt}" height="28"></a>`;
 }
 
-/** Build the complete "Releases & Obtainium" markdown table from `config.json`. */
+/** Format one markdown table row for the collapsible manual-setup regex table. */
+function obtainiumRow(packageId, entry, repository, exact) {
+  const displayName = displayNameFor(entry);
+  return `| ${displayName} | \`${releaseFilter(entry.name, exact)}\` |`;
+}
+
+/** Build the complete "Releases & Obtainium" block (pill badges + collapsible regex table). */
 function buildObtainiumTable(config, repository) {
-  const appIds = Object.keys(config.patch_repos || {});
-  const header = '| App | Release Tag Filter | Add to Obtainium |';
-  const separator = '|-----|--------------------|------------------|';
+  const entries = sortedAppEntries(config);
   // Switch to exact title matching whenever any app defines `source_package`.
-  const exact = appIds.some((id) => config.patch_repos[id].source_package);
-  const body = appIds.map((id) => obtainiumRow(id, config.patch_repos[id], repository, exact));
-  return [header, separator, ...body].join('\n');
+  const exact = entries.some(({ entry }) => entry.source_package);
+  const badges = entries.map(({ id, entry }) => obtainiumBadgeLink(id, entry, repository, exact));
+  const filterHeader = '| App | Release Tag Filter |';
+  const filterSeparator = '|-----|--------------------|';
+  const filterRows = entries.map(({ id, entry }) => obtainiumRow(id, entry, repository, exact));
+  const label = entries.length === 1 ? '1 app' : `${entries.length} apps`;
+
+  return [
+    '<p align="center">',
+    ...badges,
+    '</p>',
+    '',
+    '<details>',
+    `<summary><b>Manual setup: Release Tag Filters (${label})</b></summary>`,
+    '',
+    filterHeader,
+    filterSeparator,
+    ...filterRows,
+    '',
+    '</details>',
+  ].join('\n');
+}
+
+/** Build the bulk Obtainium import JSON payload (`{ apps: [...] }`). */
+function buildObtainiumExport(config, repository = REPO) {
+  const entries = sortedAppEntries(config);
+  const exact = entries.some(({ entry }) => entry.source_package);
+  return {
+    apps: entries.map(({ id, entry, displayName }) =>
+      buildObtainiumApp(id, entry.name, displayName, repository, exact)),
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -197,12 +266,19 @@ function lineDiff(expected, actual) {
 
 module.exports = {
   // Pure logic — exported for unit tests.
+  escapeHtml,
+  escapeShieldsSegment,
+  obtainiumBadgeUrl,
   capitalizeFirst,
   displayNameFor,
+  sortedAppEntries,
   buildAdditionalSettings,
+  buildObtainiumApp,
   obtainiumUrlFor,
+  obtainiumBadgeLink,
   obtainiumRow,
   buildObtainiumTable,
+  buildObtainiumExport,
   spliceObtainiumTable,
   lineDiff,
   // Constants — shared between the CLI wrapper and tests.
@@ -210,5 +286,7 @@ module.exports = {
   MARKER_OBTAINIUM_END,
   REPO,
   REPO_AUTHOR,
+  OBTAINIUM_BADGE_COLOR,
   OBTAINIUM_BADGE_IMG,
+  OBTAINIUM_EXPORT_FILE,
 };

@@ -19,8 +19,8 @@ on:
         type: string
         default: ""
 
-  # Automated run 3x daily at :55 past the hour (01:55, 09:55, 17:55 UTC /
-  # 07:25, 15:25, 23:25 IST) to reduce queue delays and avoid 00/06/12 UTC peaks.
+  # Automated run 3x daily at 07:25 AM, 03:25 PM, and 11:25 PM IST
+  # (GitHub Actions cron syntax is evaluated in UTC: 55 1,9,17 * * *).
   schedule:
     - cron: "55 1,9,17 * * *"
 
@@ -885,9 +885,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           node scripts/generate-readme-tables.js
-          if git diff --quiet -- README.md; then exit 0; fi
+          if git diff --quiet -- README.md obtainium-export.json; then exit 0; fi
           git -c user.name='GitHub Actions' -c user.email='actions@github.com' \
-            commit -m 'chore: point Obtainium links at this fork' -- README.md
+            commit -m 'chore: point Obtainium links at this fork' -- README.md obtainium-export.json
           gh auth setup-git --hostname github.com
           git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
 

@@ -15,7 +15,7 @@ AutoMorpheBuilder is a **GitHub Actions pipeline** that produces signed, patched
 
 ```mermaid
 flowchart TD
-    A[schedule: 3x daily 01:55/09:55/17:55 UTC<br/>or workflow_dispatch] --> B[check-versions job]
+    A[schedule: 3x daily 07:25 AM / 03:25 PM / 11:25 PM IST<br/>or workflow_dispatch] --> B[check-versions job]
 
     B --> B1[Resolve latest tags<br/>check_versions.sh]
     B1 --> B2[Set up Java 21]

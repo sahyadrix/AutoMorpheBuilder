@@ -8,8 +8,8 @@ on:
     workflows:
       - Build Morphe-patched apps
     types: [completed]
-  # Weekly safety-net sweep on Sunday 21:30 UTC (Monday 03:00 AM IST), safely
-  # between the 17:55 UTC and 01:55 UTC build windows.
+  # Weekly safety-net sweep on Monday 03:00 AM IST (cron: 30 21 * * 0 UTC),
+  # safely between the 11:25 PM IST and 07:25 AM IST build windows.
   schedule:
     - cron: '30 21 * * 0'
   # Manual trigger remains available with optional overrides and dry-run support.

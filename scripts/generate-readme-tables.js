@@ -25,9 +25,11 @@ const path = require('node:path');
 
 const {
   buildObtainiumTable,
+  buildObtainiumExport,
   spliceObtainiumTable,
   lineDiff,
   MARKER_OBTAINIUM_BEGIN,
+  OBTAINIUM_EXPORT_FILE,
   REPO,
 } = require('../.github/scripts/generate-readme-tables.js');
 
@@ -41,6 +43,7 @@ function main() {
   const root = path.resolve(__dirname, '..');
   const configPath = path.join(root, 'config.json');
   const readmePath = path.join(root, 'README.md');
+  const exportPath = path.join(root, OBTAINIUM_EXPORT_FILE);
 
   const config = readJson(configPath);
   const rawReadme = fs.readFileSync(readmePath, 'utf8');
@@ -55,26 +58,40 @@ function main() {
   if (!/^[a-z\d][a-z\d-]*\/[a-z\d_.-]+$/i.test(repository) || /\/\.{1,2}$/.test(repository)) {
     throw new Error('Expected a GitHub repository in owner/name format.');
   }
-  const releases = `[Browse published releases](https://github.com/${repository}/releases) from \`${repository}\`.`;
+  const appCount = Object.keys(config.patch_repos || {}).length;
+  const appLabel = appCount === 1 ? '1 app' : `${appCount} apps`;
+  const releases = `[Browse published releases](https://github.com/${repository}/releases) from \`${repository}\` · [Import all ${appLabel} (Obtainium JSON)](${OBTAINIUM_EXPORT_FILE}).`;
   const next = spliceObtainiumTable(readme, `${releases}\n\n${buildObtainiumTable(config, repository)}`);
+  const nextExport = `${JSON.stringify(buildObtainiumExport(config, repository), null, 2)}\n`;
+  const currentExport = fs.existsSync(exportPath)
+    ? fs.readFileSync(exportPath, 'utf8').replace(/\r\n/g, '\n')
+    : '';
 
   if (checkOnly) {
-    if (next === readme) {
-      fs.writeSync(process.stdout.fd, 'README table is up to date.\n');
+    if (next === readme && nextExport === currentExport) {
+      fs.writeSync(process.stdout.fd, 'README table and Obtainium export are up to date.\n');
       process.exit(0);
     }
-    process.stderr.write('README table is OUT OF DATE. Regenerate with:\n');
+    process.stderr.write('README table or Obtainium export is OUT OF DATE. Regenerate with:\n');
     process.stderr.write('  node scripts/generate-readme-tables.js\n\n');
-    process.stderr.write(lineDiff(next, readme));
-    process.stderr.write('\n');
+    if (next !== readme) {
+      process.stderr.write('README.md diff:\n');
+      process.stderr.write(lineDiff(next, readme));
+      process.stderr.write('\n\n');
+    }
+    if (nextExport !== currentExport) {
+      process.stderr.write(`${OBTAINIUM_EXPORT_FILE} diff:\n`);
+      process.stderr.write(lineDiff(nextExport, currentExport));
+      process.stderr.write('\n');
+    }
     process.exit(1);
   }
 
-
   fs.writeFileSync(readmePath, eol === '\r\n' ? next.replace(/\n/g, '\r\n') : next);
+  fs.writeFileSync(exportPath, eol === '\r\n' ? nextExport.replace(/\n/g, '\r\n') : nextExport);
   process.stdout.write(
-    `Regenerated the "Releases & Obtainium" table in README.md `
-      + `(${Object.keys(config.patch_repos).length} app(s)).\n`,
+    `Regenerated the "Releases & Obtainium" section in README.md and ${OBTAINIUM_EXPORT_FILE} `
+      + `(${appCount} app(s)).\n`,
   );
 }
 
