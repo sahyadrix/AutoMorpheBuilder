@@ -76,7 +76,17 @@ function makeRun(overrides) {
 // ---------------------------------------------------------------------------
 
 describe('cleanup-runs.yml configuration', () => {
-  test('configures schedule and workflow_dispatch with least-privilege permissions', () => {
+  test('configures workflow_run, schedule, and workflow_dispatch with least-privilege permissions and concurrency', () => {
+    expect(workflow.on.workflow_run).toEqual({
+      workflows: [
+        'Build Morphe-patched apps',
+        'Update patches.json from upstream repos',
+        'CI',
+        'CodeQL',
+      ],
+      types: ['completed'],
+    });
+    expect(workflow.on.workflow_run.workflows).not.toContain('Cleanup workflow runs');
     expect(workflow.on.schedule).toEqual([{ cron: '30 21 * * 0' }]);
     expect(workflow.on.workflow_dispatch).toBeDefined();
     expect(workflow.on.workflow_dispatch.inputs.keep_success.default).toBe('2');
@@ -87,9 +97,13 @@ describe('cleanup-runs.yml configuration', () => {
       actions: 'write',
       contents: 'read',
     });
+    expect(workflow.concurrency).toEqual({
+      group: 'cleanup-runs',
+      'cancel-in-progress': false,
+    });
   });
 
-  test('passes retention defaults, dry_run, repo, and current run ID via env', () => {
+  test('passes retention defaults, dry_run, ONLY_WHEN_EXCEEDED, repo, and current run ID via env', () => {
     expect(runStep).toBeDefined();
     expect(runStep.run).toBe('node .github/scripts/cleanup-runs.js');
     expect(runStep.env.GH_REPO).toBe('${{ github.repository }}');
@@ -98,6 +112,7 @@ describe('cleanup-runs.yml configuration', () => {
     expect(runStep.env.KEEP_FAILED_DAYS).toBe("${{ inputs.keep_failed_days || '7' }}");
     expect(runStep.env.MAX_TOTAL_RUNS).toBe("${{ inputs.max_total_runs || '60' }}");
     expect(runStep.env.DRY_RUN).toBe("${{ inputs.dry_run || 'false' }}");
+    expect(runStep.env.ONLY_WHEN_EXCEEDED).toBe("${{ github.event_name == 'workflow_run' && 'true' || 'false' }}");
     expect(runStep.env.CURRENT_RUN_ID).toBe('${{ github.run_id }}');
   });
 
@@ -271,8 +286,73 @@ describe('runCleanup', () => {
 
     expect(result.deleted).toEqual([2]);
     expect(result.failedDeletes).toEqual([]);
+    expect(result.skipped).toBe(false);
     expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.url)).toEqual([
       'https://api.github.com/repos/sahyadrix/AutoMorpheBuilder/actions/runs/2',
     ]);
+  });
+
+  test('onlyWhenExceeded skips with 1 API call when completed runs <= maxTotalRuns', async () => {
+    const fetchImpl = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ total_count: 60, workflow_runs: [] }),
+    }));
+
+    const result = await runCleanup({
+      repo: 'sahyadrix/AutoMorpheBuilder',
+      token: 'test-token',
+      maxTotalRuns: 60,
+      onlyWhenExceeded: true,
+      nowMs: NOW_MS,
+      fetchImpl,
+    });
+
+    expect(result.skipped).toBe(true);
+    expect(result.deleted).toEqual([]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl.mock.calls[0][0]).toContain('status=completed&per_page=1&page=1');
+  });
+
+  test('onlyWhenExceeded runs full cleanup when completed runs > maxTotalRuns', async () => {
+    const calls = [];
+    const fetchImpl = jest.fn(async (url, init) => {
+      calls.push({ url, method: init.method });
+      if (url.includes('status=completed&per_page=1')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ total_count: 61, workflow_runs: [] }),
+        };
+      }
+      if (init.method === 'GET') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            total_count: 3,
+            workflow_runs: [
+              makeRun({ id: 1, workflow_id: 1, conclusion: 'failure', created_at: daysAgo(1) }),
+              makeRun({ id: 2, workflow_id: 1, conclusion: 'failure', created_at: daysAgo(2) }),
+              makeRun({ id: 3, workflow_id: 1, conclusion: 'failure', created_at: daysAgo(9) }),
+            ],
+          }),
+        };
+      }
+      return { ok: true, status: 204 };
+    });
+
+    const result = await runCleanup({
+      repo: 'sahyadrix/AutoMorpheBuilder',
+      token: 'test-token',
+      maxTotalRuns: 60,
+      onlyWhenExceeded: true,
+      nowMs: NOW_MS,
+      fetchImpl,
+    });
+
+    expect(result.skipped).toBe(false);
+    expect(result.deleted.sort((a, b) => a - b)).toEqual([2, 3]);
+    expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(2);
   });
 });

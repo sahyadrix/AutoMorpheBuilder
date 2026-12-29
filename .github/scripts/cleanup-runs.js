@@ -20,7 +20,9 @@
  *      runs still exceed `MAX_TOTAL_RUNS` (default `60`), delete the oldest
  *      redundant completed runs until the retained count is `<= MAX_TOTAL_RUNS`.
  *
- * Supports `DRY_RUN=true` to preview deletions without calling DELETE.
+ * Supports `DRY_RUN=true` to preview deletions without calling DELETE, and
+ * `ONLY_WHEN_EXCEEDED=true` (used by `workflow_run`) to skip cleanly in 1 API
+ * call when completed runs are already `<= MAX_TOTAL_RUNS`.
  */
 
 // ---------------------------------------------------------------------------
@@ -247,6 +249,32 @@ function githubHeaders(token) {
 }
 
 /**
+ * Fetch only the total count of completed workflow runs for `repo` (1 API call),
+ * excluding active runs and the currently executing cleanup job.
+ *
+ * @param {string} repo Repository slug (`owner/repo`).
+ * @param {string} token GitHub token with `actions: write` (or `read`).
+ * @param {object} [opts={}]
+ * @param {Function} [opts.fetchImpl=fetch]
+ * @returns {Promise<number>}
+ */
+async function getCompletedRunCount(repo, token, opts = {}) {
+  const safeRepo = assertValidRepo(repo);
+  const fetchImpl = opts.fetchImpl || fetch;
+  const url = `https://api.github.com/repos/${safeRepo}/actions/runs?status=completed&per_page=1&page=1`;
+  const res = await fetchImpl(url, {
+    method: 'GET',
+    headers: githubHeaders(token),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to count completed workflow runs (HTTP ${res.status})`);
+  }
+  const body = await res.json();
+  const totalCount = Number(body?.total_count);
+  return Number.isFinite(totalCount) ? totalCount : 0;
+}
+
+/**
  * Paginate through all GitHub Actions workflow runs for `repo`.
  *
  * @param {string} repo Repository slug (`owner/repo`).
@@ -322,9 +350,10 @@ async function deleteWorkflowRun(repo, runId, token, opts = {}) {
  * @param {number} [opts.maxTotalRuns]
  * @param {string|number|null} [opts.currentRunId]
  * @param {boolean} [opts.dryRun]
+ * @param {boolean} [opts.onlyWhenExceeded] Skip unless completed runs > maxTotalRuns.
  * @param {number} [opts.nowMs]
  * @param {Function} [opts.fetchImpl]
- * @returns {Promise<{ total: number, active: number, kept: number, deleted: number[], failedDeletes: Array<{ id: string|number, error: string }>, dryRun: boolean }>}
+ * @returns {Promise<{ total: number, active: number, kept: number, deleted: number[], failedDeletes: Array<{ id: string|number, error: string }>, dryRun: boolean, skipped: boolean }>}
  */
 async function runCleanup(opts = {}) {
   const repo = opts.repo || process.env.GH_REPO || process.env.GITHUB_REPOSITORY;
@@ -339,6 +368,33 @@ async function runCleanup(opts = {}) {
     ? opts.currentRunId
     : (process.env.CURRENT_RUN_ID || process.env.GITHUB_RUN_ID || null);
   const dryRun = opts.dryRun !== undefined ? Boolean(opts.dryRun) : parseBoolean(process.env.DRY_RUN);
+  const onlyWhenExceeded = opts.onlyWhenExceeded !== undefined
+    ? Boolean(opts.onlyWhenExceeded)
+    : parseBoolean(process.env.ONLY_WHEN_EXCEEDED);
+
+  // Fast 1-call gate for workflow_run events: do nothing until completed runs exceed MAX_TOTAL_RUNS.
+  if (onlyWhenExceeded) {
+    const completedCount = await getCompletedRunCount(repo, token, { fetchImpl: opts.fetchImpl });
+    if (completedCount <= maxTotalRuns) {
+      console.log(
+        `[cleanup-runs] Repo=${repo} completed=${completedCount} <= maxTotalRuns=${maxTotalRuns}; `
+        + 'skipping cleanup (onlyWhenExceeded=true)',
+      );
+      return {
+        total: completedCount,
+        active: 0,
+        kept: completedCount,
+        deleted: [],
+        failedDeletes: [],
+        dryRun,
+        skipped: true,
+      };
+    }
+    console.log(
+      `[cleanup-runs] Repo=${repo} completed=${completedCount} > maxTotalRuns=${maxTotalRuns}; `
+      + 'running full retention cleanup',
+    );
+  }
 
   const allRuns = await listAllWorkflowRuns(repo, token, { fetchImpl: opts.fetchImpl });
   const { toDelete, kept, skippedActive } = selectRunsToDelete(allRuns, {
@@ -383,6 +439,7 @@ async function runCleanup(opts = {}) {
     deleted,
     failedDeletes,
     dryRun,
+    skipped: false,
   };
 }
 
@@ -410,6 +467,7 @@ module.exports = {
   parseBoolean,
   workflowKeyOf,
   selectRunsToDelete,
+  getCompletedRunCount,
   listAllWorkflowRuns,
   deleteWorkflowRun,
   runCleanup,

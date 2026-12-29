@@ -1,8 +1,18 @@
 name: Cleanup workflow runs
 
 on:
-  # Runs weekly on Sunday 21:30 UTC (Monday 03:00 AM IST), safely between
-  # the 17:55 UTC and 01:55 UTC build windows.
+  # Trigger immediately after any other workflow completes so MAX_TOTAL_RUNS
+  # is enforced as soon as the repo crosses the cap. Cleanup itself is excluded
+  # to prevent recursive self-triggers.
+  workflow_run:
+    workflows:
+      - Build Morphe-patched apps
+      - Update patches.json from upstream repos
+      - CI
+      - CodeQL
+    types: [completed]
+  # Weekly safety-net sweep on Sunday 21:30 UTC (Monday 03:00 AM IST), safely
+  # between the 17:55 UTC and 01:55 UTC build windows.
   schedule:
     - cron: '30 21 * * 0'
   # Manual trigger remains available with optional overrides and dry-run support.
@@ -34,6 +44,11 @@ permissions:
   actions: write
   contents: read
 
+# Serialize cleanup runs so simultaneous workflow completions do not race.
+concurrency:
+  group: cleanup-runs
+  cancel-in-progress: false
+
 jobs:
   cleanup:
     runs-on: ubuntu-latest
@@ -64,6 +79,8 @@ jobs:
           MAX_TOTAL_RUNS: ${{ inputs.max_total_runs || '60' }}
           # Preview deletions without calling DELETE when true.
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
+          # On workflow_run events, only execute full cleanup when completed runs > MAX_TOTAL_RUNS.
+          ONLY_WHEN_EXCEEDED: ${{ github.event_name == 'workflow_run' && 'true' || 'false' }}
           # ID of this currently running cleanup job so it never deletes itself.
           CURRENT_RUN_ID: ${{ github.run_id }}
         run: node .github/scripts/cleanup-runs.js
