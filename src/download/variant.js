@@ -1,115 +1,169 @@
 'use strict';
 
 /**
- * APKMirror variant selection extracted from
+ * @file variant.js
+ * @description
+ * APKMirror variant selection helpers extracted from
  * `.github/scripts/unified-downloader.js`.
  *
- * The play is:
- *   1. `buildVariantPriorities(preferredArch)` builds the ordered
- *      list of (arch, dpi, type) triples to try. Outer loop = DPI
- *      tier (more important), inner loop = arch/type combo.
- *   2. `selectVariant($, priorities)` parses a cheerio-loaded
- *      release page's variant table and returns the href of the
- *      first row matching the priority list, throwing with the
- *      available variants if none matches.
+ * Selection flow:
+ *   1. `buildVariantPriorities(preferredArch)` builds the ordered list of
+ *      `(arch, dpi, type)` triples to try.
+ *        - Outer loop = architecture (`preferredArch` → `universal` → `noarch`)
+ *        - Inner loop = DPI tier (`nodpi` → wide → narrower bands)
+ *        - Within each `(arch, dpi)` pair: `APK` → `BUNDLE`
+ *          (`BUNDLE` is skipped for `noarch`, which never ships as a split).
+ *   2. `selectVariant($, priorities)` parses a cheerio-loaded APKMirror
+ *      release page's variant table and returns the href of the first row
+ *      matching the priority list. When multiple rows share the same priority,
+ *      the highest minimum Android version wins.
  *
  * Both helpers are pure (no I/O, no network): `buildVariantPriorities`
- * just enumerates a fixed cartesian product, and `selectVariant` walks
- * a pre-loaded DOM. cheerio's `load` is HTML-parsing, not network —
- * the downloader hands us `$`, we walk it and return a string.
+ * enumerates a fixed cartesian product, and `selectVariant` walks a
+ * pre-loaded DOM.
  *
- * DPI preference is APKMirror-only. APKMirror exposes a variant table
- * with explicit DPI columns, so we can pick a precise target. APKPure
- * (via apkeep) doesn't expose DPI as a selectable axis — the apkeep
- * path takes whatever APKPure serves, then validates the resulting
- * .apk against `preferred_arch` post-download and falls back to the
- * next source if the ABI doesn't match.
+ * Note: DPI preference is APKMirror-only. APKPure (via `apkeep`) does not
+ * expose DPI as a selectable axis; its variants are ranked by arch split in
+ * `unified-downloader.js` and validated post-download.
  *
- * Tiers ordered by band tightness:
- *   nodpi        → no DPI-specific resources, runs on any density.
- *   120-640dpi   → assets-up to 640, asset-densities up to 480 — a
- *                  wide umbrella that covers every shipping device.
- *   480-640dpi   → upper-density-only, falls back to lower densities
- *                  visually (smaller assets on a phone but fine).
- *   120-480dpi   → explicit upper bound of 480 (xxxhdpi excluded).
- *   240-480dpi   → narrower band than 120-480dpi, last resort.
- *
- * Within each DPI tier: preferred APK → preferred BUNDLE → universal
- * APK → universal BUNDLE → noarch APK. BUNDLE is skipped for the
- * noarch tier (noarch never ships as a split package).
- *
- * Rows that match the same priority can differ only in minimum Android
- * version. The highest minimum wins: patches target the current build,
- * and the first row can be an old one kept for old devices.
+ * DPI tiers ordered by band tightness:
+ *   - nodpi       → no DPI-specific resources; runs on any density.
+ *   - 120-640dpi  → wide umbrella covering every shipping device.
+ *   - 480-640dpi  → upper-density-only; falls back visually on lower densities.
+ *   - 120-480dpi  → explicit upper bound of 480 (xxxhdpi excluded).
+ *   - 240-480dpi  → narrower band than 120-480dpi; last resort.
  */
 
-/** Pure. Minimum Android from a cell like "Android 9.0+" or "Android 12L+"; 0 if unknown. */
-function minAndroid(text) {
-  const m = /android\s*(\d+)(?:\.(\d+))?(l)?/i.exec(String(text || ''));
-  if (!m) return 0;
-  return Number(m[1]) + (m[2] ? Number(m[2]) / 10 : 0) + (m[3] ? 0.05 : 0);
-}
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+/** @constant {string[]} Supported DPI tiers ordered from broadest to narrowest. */
+const DPI_PRIORITY_ORDER = [
+  'nodpi',
+  '120-640dpi',
+  '480-640dpi',
+  '120-480dpi',
+  '240-480dpi',
+];
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
 
 /**
+ * Parse the minimum Android version from a table cell such as
+ * `"Android 9.0+"` or `"Android 12L+"`. Returns `0` if unknown.
+ *
+ * @param {string} text
+ * @returns {number}
+ */
+function minAndroid(text) {
+  const match = /android\s*(\d+)(?:\.(\d+))?(l)?/i.exec(String(text || ''));
+  if (!match) return 0;
+
+  const major = Number(match[1]);
+  const minor = match[2] ? Number(match[2]) / 10 : 0;
+  const isL = match[3] ? 0.05 : 0;
+
+  return major + minor + isL;
+}
+
+// ---------------------------------------------------------------------------
+// Priority & Selection
+// ---------------------------------------------------------------------------
+
+/**
+ * Build the ordered list of `(arch, dpi, type)` variant candidates to try.
+ *
+ * Architecture is the outer loop so a `preferredArch` (e.g. `arm64-v8a`)
+ * DPI-specific APK is always chosen over a larger `universal` + `nodpi`
+ * build.
+ *
  * @param {string} preferredArch
  * @returns {Array<{ arch: string, dpi: string, type: 'APK' | 'BUNDLE' }>}
- *          The full priority list, in iteration order.
  */
 function buildVariantPriorities(preferredArch) {
   const archs = [preferredArch, 'universal', 'noarch'];
-  const dpis = ['nodpi', '120-640dpi', '480-640dpi', '120-480dpi', '240-480dpi'];
   const priorities = [];
-  for (const dpi of dpis) {
-    for (const arch of archs) {
+
+  for (const arch of archs) {
+    for (const dpi of DPI_PRIORITY_ORDER) {
       priorities.push({ arch, dpi, type: 'APK' });
-      if (arch !== 'noarch') priorities.push({ arch, dpi, type: 'BUNDLE' });
+      if (arch !== 'noarch') {
+        priorities.push({ arch, dpi, type: 'BUNDLE' });
+      }
     }
   }
+
   return priorities;
 }
 
 /**
- * Parse variant table rows from a cheerio-loaded release page.
- * Returns the href of the first row matching the priority list.
- * Throws with available variants if nothing matches.
+ * Parse variant table rows from a cheerio-loaded APKMirror release page and
+ * return the href of the best matching row.
+ *
+ * Rows sharing the same `(arch, dpi, type)` priority can differ in minimum
+ * Android version; the highest minimum wins so patches target the current
+ * build rather than an older-device variant.
  *
  * @param {object} $ A cheerio root handle (from `cheerio.load(html)`).
  * @param {Array<{ arch: string, dpi: string, type: string }>} priorities
- * @returns {string} The href of the first matching row.
- * @throws {Error} With the available `(arch/dpi/type)` triples if no
- *                  row matched.
+ * @returns {string} Href of the first matching variant row.
+ * @throws {Error} When no row matches any entry in `priorities`.
  */
 function selectVariant($, priorities) {
   const rows = [];
+
+  // Real APKMirror DOM columns:
+  //   cells[0] = variant name + type + link
+  //   cells[1] = arch
+  //   cells[2] = minimum Android version
+  //   cells[3] = DPI
   $('.table-row').each((_, row) => {
     const cells = $(row).find('.table-cell');
     if (cells.length < 4) return;
-    // Real APKMirror DOM: cells[0]=variant name+type+link,
-    // cells[1]=arch, cells[2]=minver, cells[3]=dpi
-    const href = $(cells[0]).find('a.accent_color[href], a[href*="/apk/"]').attr('href');
+
+    const href = $(cells[0])
+      .find('a.accent_color[href], a[href*="/apk/"]')
+      .attr('href');
     if (!href || href.includes('#')) return; // Skip anchor-only sidebar links
+
     const variantText = $(cells[0]).text().toUpperCase();
     const type = variantText.includes('BUNDLE') ? 'BUNDLE' : 'APK';
+
     rows.push({
-      dpi: $(cells[3]).text().trim().toLowerCase(),
       arch: $(cells[1]).text().trim().toLowerCase(),
-      type,
       minver: minAndroid($(cells[2]).text()),
+      dpi: $(cells[3]).text().trim().toLowerCase(),
+      type,
       href,
     });
   });
 
   for (const { arch, dpi, type } of priorities) {
-    const matches = rows.filter((r) =>
-      r.arch.includes(arch.toLowerCase()) &&
-      r.dpi === dpi.toLowerCase() &&
-      r.type === type);
-    if (matches.length) return matches.reduce((best, r) => (r.minver > best.minver ? r : best)).href;
+    const targetArch = arch.toLowerCase();
+    const targetDpi = dpi.toLowerCase();
+
+    const matches = rows.filter(
+      (row) =>
+        row.arch.includes(targetArch) &&
+        row.dpi === targetDpi &&
+        row.type === type,
+    );
+
+    if (matches.length > 0) {
+      return matches.reduce((best, row) => (row.minver > best.minver ? row : best)).href;
+    }
   }
 
-  const found = rows.map((r) => `${r.arch}/${r.dpi}/${r.type}`).join(', ') || 'none';
+  const found = rows.map((row) => `${row.arch}/${row.dpi}/${row.type}`).join(', ') || 'none';
   throw new Error(`No matching variant found on APKMirror. Available: ${found}`);
 }
+
+// ---------------------------------------------------------------------------
+// Exports
+// ---------------------------------------------------------------------------
 
 module.exports = {
   buildVariantPriorities,
