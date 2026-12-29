@@ -61,15 +61,30 @@ test('ui/assets/app.css protects [hidden], defines .alert.info, and scopes heade
 });
 
 test('UI source files and docs keep schedules in IST without stray UTC strings', () => {
-  for (const rel of ['ui/index.html', 'ui/assets/app.js', 'ui/assets/auth.js', 'ui/assets/patches-editor.js', 'ui/README.md']) {
+  for (const rel of ['ui/index.html', 'ui/assets/app.js', 'ui/assets/auth.js', 'ui/assets/config-editor.js', 'ui/assets/patches-editor.js', 'ui/README.md']) {
     const content = readText(rel);
     assert.doesNotMatch(content, /\bUTC\b/, `${rel} should display IST only`);
   }
 });
 
+test('vendored json-editor assets are removed and README lists pages.yml', () => {
+  for (const stale of ['json-editor.min.js', 'json-editor-base.css', 'json-editor-theme.css']) {
+    assert.equal(fs.existsSync(path.join(UI_ROOT, 'assets', stale)), false, `Expected ${stale} to be removed`);
+  }
+  const html = readText('ui/index.html');
+  assert.doesNotMatch(html, /json-editor/);
+  assert.match(html, /id="config-mode-visual"/);
+  assert.match(html, /id="config-mode-raw"/);
+
+  const rootReadme = readText('README.md');
+  assert.match(rootReadme, /View all 6 workflows/);
+  assert.match(rootReadme, /\|\s*\*\*Deploy UI to GitHub Pages\*\*\s*\|\s*\[`pages\.yml`\]/);
+});
+
 test('ui/README.md and docs/architecture.md document the integrated UI and atomic commits', () => {
   const uiReadme = readText('ui/README.md');
   assert.match(uiReadme, /Atomic Dual-File Commits/i);
+  assert.match(uiReadme, /config-editor\.js/);
   assert.match(uiReadme, /logo-hd\.png/);
   assert.match(uiReadme, /npm run test:ui/);
 

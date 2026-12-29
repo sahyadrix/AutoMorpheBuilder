@@ -5,7 +5,7 @@ Zero-build, static browser editor for `config.json` and `patches.json`, deployed
 ## Features
 
 - **Patches Editor (`patches.json`)**: Collapsible per-app cards, live filtering by patch name or description, bulk enable/disable, `default` / `universal` / `cloned` badges, conflict detection, invalid `patch_options` checks, and 1-click **Pin MicroG 8**.
-- **Config Editor (`config.json`)**: Schema-aware form editor mirroring `schemas/config.schema.json`, including optional APK source overrides (`apkmirror_path`, `apkpure_url`, `uptodown_url`, `apkcombo_url`) and `source_package` notes.
+- **Config Editor (`config.json`)**: Compact card-based editor (`ui/assets/config-editor.js`) with a Global Settings & CLI card, searchable/collapsible per-app cards (collapsed by default), inline `+ Add app`, collapsible APK source overrides & advanced JSON fields, `download_urls` cache manager, and a **Visual / Raw JSON** mode toggle with live `validateConfig()` validation.
 - **Atomic Dual-File Commits**: Changes to `patches.json` and `config.json` are tracked live by the sticky **Commit…** button, tab dirty dots, and floating **Commit Dock**. Saving bundles all modified files into **one Git Data API commit** (1 CI run, 1 CodeQL run, zero partial state) — or opens a pull request.
 - **Zero Backend / PAT Security**: No secrets are embedded in the static site. Sign in with a fine-grained GitHub PAT scoped to `sahyadrix/AutoMorpheBuilder`:
   - `Contents: Read and write` (required to commit or open PRs)
@@ -26,12 +26,12 @@ Zero-build, static browser editor for `config.json` and `patches.json`, deployed
 | `ui/assets/app.css` | Design tokens (light/dark), frosted-glass layout, modal scoping, responsive mobile rules |
 | `ui/assets/app.js` | Main controller, dirty tracking, modal dismiss helpers, status strip, and commit flow |
 | `ui/assets/auth.js` | PAT storage, GitHub REST/Git Data API helpers (`commitFiles`, `pushAsPR`, `dispatchWorkflow`) |
+| `ui/assets/config-editor.js` | Compact card-based `config.json` editor with Visual / Raw JSON toggle |
 | `ui/assets/patches-editor.js` | Collapsible app/patch card editor with preserved collapse state |
 | `ui/assets/patch-meta.js` | Upstream `patches-list.json` fetcher (6h `localStorage` cache) and conflict analyzer |
 | `ui/assets/validate.js` | Browser-side validator mirroring `schemas/config.schema.json` |
 | `ui/assets/logo-hd.png` | Mirror of root `assets/logo-hd.png` (GitHub Pages uploads only `ui/`) |
 | `ui/assets/favicon.png` | `64×64` PNG favicon generated from `assets/logo-hd.png` |
-| `ui/assets/json-editor.min.js` | Vendored JSONEditor runtime (with base/theme CSS) |
 | `ui/test/*.test.mjs` | Node built-in test runner unit and regression smoke tests |
 
 > **Asset sync rule:** GitHub Pages publishes only the `ui/` directory, so `ui/assets/logo-hd.png` must stay byte-identical to root `assets/logo-hd.png`. `ui/test/ui-smoke.test.mjs` enforces this via SHA-256.

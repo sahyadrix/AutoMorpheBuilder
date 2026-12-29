@@ -6,8 +6,6 @@
   <title>AutoMorpheBuilder UI</title>
   <meta name="description" content="Configure sahyadrix/AutoMorpheBuilder visually — edit patches.json and config.json with live upstream patch metadata, conflict guards, and atomic GitHub commits." />
   <link rel="icon" type="image/png" sizes="64x64" href="assets/favicon.png?v=3" />
-  <link rel="stylesheet" href="assets/json-editor-base.css" />
-  <link rel="stylesheet" href="assets/json-editor-theme.css" />
   <link rel="stylesheet" href="assets/app.css" />
   <script>
     (function () {
@@ -161,6 +159,10 @@
         </label>
         <button class="btn" id="config-load-sample" type="button">Reload from <code>main</code></button>
         <button class="btn btn-subtle" id="config-clear" type="button">Clear</button>
+        <div class="mode-switch" role="group" aria-label="Config editor mode">
+          <button type="button" class="mode-btn active" id="config-mode-visual" data-mode="visual">Visual</button>
+          <button type="button" class="mode-btn" id="config-mode-raw" data-mode="raw">Raw JSON</button>
+        </div>
         <span class="grow"></span>
         <span class="summary-pill" id="config-summary">Loading…</span>
       </div>
@@ -283,7 +285,6 @@
     </p>
   </footer>
 
-  <script src="assets/json-editor.min.js"></script>
   <script type="module" src="assets/app.js"></script>
 
   <!-- PAT Sign-in modal -->

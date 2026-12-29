@@ -1038,142 +1038,314 @@ label.btn { cursor: pointer; }
   text-align: right;
 }
 
-/* ─── JSONEditor Overrides ───────────────────────────────────────────────── */
-#config-editor .je-object__container,
-#config-editor .je-array__container { background: transparent; }
-#config-editor h3 { font-size: var(--fs-md); margin: var(--sp-3) 0 var(--sp-2); font-weight: 600; }
+/* ─── Mode Switch (Visual / Raw JSON) ────────────────────────────────────── */
+.mode-switch {
+  display: inline-flex;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-md);
+  padding: 2px;
+  gap: 2px;
+}
+.mode-btn {
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-sm);
+  padding: 5px 11px;
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition: background-color var(--motion-fast), color var(--motion-fast);
+}
+.mode-btn:hover { color: var(--color-text); }
+.mode-btn.active {
+  background: var(--color-bg-elevated);
+  color: var(--color-text);
+  box-shadow: var(--shadow-xs);
+}
 
-#config-editor input[type=text],
-#config-editor input[type=number],
-#config-editor input[type=password],
-#config-editor textarea,
-#config-editor select,
-#config-editor .je-edit-json--textarea {
-  background: var(--color-bg) !important;
-  color: var(--color-text) !important;
-  border: 1px solid var(--color-border) !important;
-  border-radius: var(--r-md) !important;
-  padding: 6px 10px !important;
-  font: inherit !important;
-  font-size: var(--fs-sm) !important;
-  line-height: 1.4 !important;
-  transition: border-color var(--motion-fast), box-shadow var(--motion-fast) !important;
-  box-sizing: border-box !important;
-  min-height: 33px !important;
+/* ─── Compact Card-Based Config Editor ───────────────────────────────────── */
+#config-editor {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
 }
-#config-editor input[type=text]:focus,
-#config-editor input[type=number]:focus,
-#config-editor input[type=password]:focus,
-#config-editor textarea:focus,
-#config-editor select:focus,
-#config-editor .je-edit-json--textarea:focus {
-  outline: none !important;
-  border-color: var(--color-link) !important;
-  box-shadow: var(--shadow-focus) !important;
+#config-editor:empty::before {
+  content: "Load config.json or click Reload from main to begin.";
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-lg);
 }
-#config-editor .form-control {
-  display: flex !important;
-  flex-direction: column !important;
-  gap: 4px !important;
-  margin-bottom: 12px !important;
-  padding: 0 !important;
-  background: transparent !important;
-  border: none !important;
-  box-shadow: none !important;
-  min-height: 0 !important;
+
+.cfg-card {
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-lg);
+  padding: var(--sp-4);
+  box-shadow: var(--shadow-xs);
 }
-#config-editor .form-control > label {
-  font-size: var(--fs-sm) !important;
-  font-weight: 500 !important;
-  color: var(--color-text) !important;
-  margin: 0 !important;
+.cfg-add-card {
+  border-color: rgba(56, 189, 248, .45);
+  box-shadow: var(--shadow-sm);
+  margin-bottom: var(--sp-3);
 }
-#config-editor .form-control > .required::after { content: ' *'; color: var(--color-error-text); }
-#config-editor .form-control > .errmsg { color: var(--color-error-text) !important; font-size: var(--fs-xs) !important; margin-top: 2px !important; }
-#config-editor select {
-  padding-right: 28px !important;
-  background: var(--color-bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%2398a9c4' d='M6 8.5L1.5 4h9z'/%3E%3C/svg%3E") no-repeat right 9px center / 12px !important;
-  appearance: none !important;
-  -webkit-appearance: none !important;
-  cursor: pointer !important;
+.cfg-card-head { margin-bottom: var(--sp-3); }
+.cfg-card-head h3 { margin: 0; font-size: var(--fs-md); }
+.cfg-card-sub { margin: 2px 0 0; font-size: var(--fs-xs); color: var(--color-text-muted); }
+
+.cfg-grid { display: grid; gap: 10px var(--sp-3); }
+.cfg-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cfg-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cfg-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+.cfg-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cfg-field-label { font-size: var(--fs-xs); font-weight: 600; color: var(--color-text-muted); }
+.cfg-field input,
+.cfg-field select,
+.cfg-json-ta,
+.cfg-raw-textarea {
+  width: 100%;
+  padding: 7px 10px;
+  background: var(--color-bg);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-md);
+  font: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1.35;
+  transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
 }
-#config-editor .je-object__title,
-#config-editor .je-array__title {
-  display: flex !important;
-  align-items: center !important;
-  gap: var(--sp-2) !important;
-  margin: 0 0 var(--sp-2) !important;
-  font-size: var(--fs-md) !important;
-  font-weight: 600 !important;
-  color: var(--color-text) !important;
+.cfg-field select {
+  padding-right: 28px;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%2398a9c4' d='M6 8.5L1.5 4h9z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 12px;
 }
-#config-editor .je-object__title > label,
-#config-editor .je-array__title > label { flex: 1 !important; }
-#config-editor .je-object__controls,
-#config-editor .je-array__controls {
-  display: flex !important;
-  gap: 5px !important;
-  position: relative !important;
-  margin-left: auto !important;
-  align-items: center !important;
+.cfg-field input:focus,
+.cfg-field select:focus,
+.cfg-json-ta:focus,
+.cfg-raw-textarea:focus {
+  outline: none;
+  border-color: var(--color-link);
+  box-shadow: var(--shadow-focus);
 }
-#config-editor .json-editor-btn-collapse,
-#config-editor .json-editor-btn-edit,
-#config-editor .json-editor-btn-properties,
-#config-editor .json-editor-btn-save,
-#config-editor .json-editor-btn-cancel,
-#config-editor .json-editor-btn-copy,
-#config-editor .json-editor-btn-add,
-#config-editor .json-editor-btn-delete,
-#config-editor .json-editor-btn-move,
-#config-editor .json-editor-btntype-toggle,
-#config-editor .json-editor-btntype-add,
-#config-editor .json-editor-btntype-editjson,
-#config-editor .json-editor-btntype-properties,
-#config-editor .json-editor-btntype-save,
-#config-editor .json-editor-btntype-cancel,
-#config-editor .json-editor-btntype-copy {
-  background: var(--color-bg-muted) !important;
-  color: var(--color-text) !important;
-  border: 1px solid var(--color-border) !important;
-  border-radius: var(--r-sm) !important;
-  padding: 4px 10px !important;
-  font-size: var(--fs-xs) !important;
-  font-family: inherit !important;
-  cursor: pointer !important;
-  transition: background-color var(--motion-fast), border-color var(--motion-fast) !important;
+.cfg-field-hint { font-size: 11px; color: var(--color-text-faint); line-height: 1.3; }
+
+.cfg-toggle-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3);
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--color-border);
 }
-#config-editor button:hover { background: var(--color-bg-hover) !important; border-color: var(--color-border-strong) !important; }
-#config-editor .je-indented-panel {
-  margin-left: var(--sp-3) !important;
-  padding-left: var(--sp-3) !important;
-  border-left: 2px solid var(--color-border) !important;
+.cfg-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  cursor: pointer;
 }
-#config-editor .je-modal {
-  position: absolute !important;
-  z-index: 100 !important;
-  top: 34px !important;
-  right: 0 !important;
-  background: var(--color-bg-elevated) !important;
-  border: 1px solid var(--color-border) !important;
-  border-radius: var(--r-md) !important;
-  padding: var(--sp-3) !important;
-  box-shadow: var(--shadow-md) !important;
-  min-width: 240px !important;
+.cfg-toggle input[type=checkbox] { margin-top: 2px; accent-color: var(--brand-blue); cursor: pointer; }
+.cfg-toggle span { display: flex; flex-direction: column; gap: 1px; }
+.cfg-toggle strong { font-size: var(--fs-sm); font-weight: 600; color: var(--color-text); }
+.cfg-toggle small { font-size: 11.5px; color: var(--color-text-muted); line-height: 1.3; }
+
+.cfg-apps-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--sp-2);
 }
-#config-editor .je-modal .property-selector { display: flex !important; flex-direction: column !important; gap: var(--sp-2) !important; margin-bottom: var(--sp-2) !important; }
-#config-editor .je-modal .property-selector-input {
-  background: var(--color-bg) !important;
-  color: var(--color-text) !important;
-  border: 1px solid var(--color-border) !important;
-  border-radius: var(--r-sm) !important;
-  padding: 5px 8px !important;
-  width: 100% !important;
+.cfg-apps-title { display: inline-flex; align-items: center; gap: 4px; margin-right: 4px; }
+.cfg-apps-title h3 { margin: 0; font-size: var(--fs-md); }
+.cfg-search {
+  flex: 1;
+  min-width: 210px;
+  padding: 7px 12px;
+  background: var(--color-bg-elevated);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-md);
+  font: inherit;
+  font-size: var(--fs-sm);
 }
-#config-editor .je-form-input-description,
-#config-editor .je-desc { font-size: var(--fs-xs) !important; color: var(--color-text-muted) !important; margin-top: 3px !important; display: block !important; }
-#config-editor .je-label,
-#config-editor .je-form-input-label { color: var(--color-text) !important; }
+.cfg-search:focus { outline: none; border-color: var(--color-link); box-shadow: var(--shadow-focus); }
+.cfg-apps-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+.cfg-app-list { display: flex; flex-direction: column; gap: 8px; }
+.cfg-app {
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-xs);
+  transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
+}
+.cfg-app:hover { border-color: var(--color-border-strong); }
+.cfg-app.expanded { box-shadow: var(--shadow-sm); border-color: var(--color-border-strong); }
+
+.cfg-app-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 11px var(--sp-4);
+  cursor: pointer;
+  user-select: none;
+  background: var(--color-bg-elevated);
+  transition: background-color var(--motion-fast);
+}
+.cfg-app.expanded .cfg-app-head {
+  background: var(--color-bg-subtle);
+  border-bottom: 1px solid var(--color-border);
+}
+.cfg-app-head:hover { background: var(--color-bg-subtle); }
+.cfg-app-head:focus-visible { outline: none; box-shadow: inset var(--shadow-focus); }
+.cfg-app-head .chevron {
+  font-size: 0.68rem;
+  color: var(--color-text-muted);
+  transition: transform var(--motion-base);
+  display: inline-block;
+  width: 0.9em;
+  transform: rotate(-90deg);
+}
+.cfg-app.expanded .cfg-app-head .chevron { transform: rotate(0deg); }
+.cfg-app-title-wrap { flex: 1; min-width: 0; }
+.cfg-app-title { font-weight: 600; font-size: var(--fs-base); line-height: 1.3; }
+.cfg-app-sub {
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  font-family: var(--font-mono);
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cfg-app-slug code { font-size: 11.5px; }
+
+.cfg-app-body {
+  padding: var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.cfg-subhead {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-text-faint);
+  margin-top: 2px;
+}
+
+.cfg-details {
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-md);
+  background: var(--color-bg-subtle);
+  padding: 0 12px;
+}
+.cfg-details > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 9px 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--color-text-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cfg-details > summary::-webkit-details-marker { display: none; }
+.cfg-details > summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-right: 1.8px solid currentColor;
+  border-bottom: 1.8px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--motion-fast);
+  margin-right: 4px;
+}
+.cfg-details[open] > summary::before { transform: rotate(45deg); }
+.cfg-details[open] > .cfg-grid,
+.cfg-details[open] > .cfg-adv-stack { padding-bottom: 12px; }
+.cfg-details[open] > .cfg-json-ta { margin-bottom: 8px; }
+.cfg-adv-stack { display: flex; flex-direction: column; gap: 10px; }
+
+.cfg-json-ta,
+.cfg-raw-textarea {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.48;
+  resize: vertical;
+}
+.cfg-json-err { color: var(--color-error-text); font-size: 11.5px; margin-top: 2px; display: block; }
+.cfg-inline-err { margin: 10px 0 0; padding: 8px 12px; font-size: var(--fs-xs); }
+
+.cfg-app-foot {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding-top: var(--sp-2);
+  border-top: 1px dashed var(--color-border);
+  flex-wrap: wrap;
+}
+.cfg-app-raw { flex: 1; min-width: 240px; }
+.cfg-app-raw[open] { padding-bottom: 10px; }
+.cfg-add-foot { display: flex; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-3); }
+
+.btn-danger { color: var(--color-error-text); border-color: rgba(239, 68, 68, .35); }
+.btn-danger:hover { background: var(--color-error-bg); border-color: var(--color-error-border); }
+.badge-warn { background: var(--color-warning-bg); color: var(--color-warning-text); border-color: var(--color-warning-border); }
+
+.cfg-cache-card { padding: 0; overflow: hidden; }
+.cfg-cache-card > summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: 12px var(--sp-4);
+  font-size: var(--fs-sm);
+}
+.cfg-cache-card > summary::-webkit-details-marker { display: none; }
+.cfg-cache-card[open] > summary { border-bottom: 1px solid var(--color-border); background: var(--color-bg-subtle); }
+.cfg-cache-body { padding: var(--sp-4); }
+
+.cfg-raw-wrap {
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-lg);
+  padding: var(--sp-4);
+  box-shadow: var(--shadow-xs);
+}
+.cfg-raw-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-3); flex-wrap: wrap; }
+.cfg-raw-err { margin-bottom: var(--sp-2); padding: 8px 12px; font-size: var(--fs-xs); }
+.cfg-raw-textarea { min-height: 460px; }
+
+@media (max-width: 820px) {
+  .cfg-grid-4, .cfg-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .cfg-grid-4, .cfg-grid-3, .cfg-grid-2, .cfg-toggle-row { grid-template-columns: 1fr; }
+  .cfg-app-slug { display: none; }
+}
 
 /* ─── Site Footer ────────────────────────────────────────────────────────── */
 .site-footer {

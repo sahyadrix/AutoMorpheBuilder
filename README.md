@@ -139,7 +139,7 @@ Releases contain signed APKs, `SHA256SUMS`, and `build-inputs.json`, tagged `<ap
 ## Workflows
 
 <details>
-<summary><b>Builds run 3× daily (07:25 AM, 03:25 PM, 11:25 PM IST)</b> · View all 5 workflows</summary>
+<summary><b>Builds run 3× daily (07:25 AM, 03:25 PM, 11:25 PM IST)</b> · View all 6 workflows</summary>
 
 | Workflow | File | Schedule / Trigger | Purpose |
 |----------|------|--------------------|---------|
@@ -147,6 +147,7 @@ Releases contain signed APKs, `SHA256SUMS`, and `build-inputs.json`, tagged `<ap
 | **Update patches.json from upstream repos** | [`update-patches.yml`](.github/workflows/update-patches.yml) | `config.json` push (`main`/`dev`) + manual | Syncs patch metadata, README badges, and `obtainium-export.json` while preserving existing toggles. |
 | **CI** | [`ci.yml`](.github/workflows/ci.yml) | PR + push (`main`/`dev`) + post-sync on `main` | Runs `npm run check` (lint, tests, config, agent docs, README/export), ShellCheck, and actionlint. |
 | **CodeQL** | [`codeql.yml`](.github/workflows/codeql.yml) | PR + push (`main`/`dev`) + daily **11:30 AM IST** | Static security analysis for JavaScript/TypeScript and Actions. |
+| **Deploy UI to GitHub Pages** | [`pages.yml`](.github/workflows/pages.yml) | Push (`main` on `ui/**`, `schemas/config.schema.json`, `pages.yml`) + manual | Publishes the integrated zero-build configuration UI from `ui/` to GitHub Pages. |
 | **Cleanup workflow runs** | [`cleanup-runs.yml`](.github/workflows/cleanup-runs.yml) | After builds (if `> 60` runs) + weekly **Mon 03:00 AM IST** + manual | Retains 2 newest `success` + 1 recent `failure`/`timed_out` (`< 7d`) per workflow, deletes `cancelled`, caps total at `<= 60`. Supports `dry_run`. |
 
 </details>

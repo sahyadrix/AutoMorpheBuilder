@@ -17,8 +17,9 @@
  */
 
 import { PatchesEditor } from './patches-editor.js';
+import { ConfigEditor } from './config-editor.js';
 import { fetchRepoPatchMeta } from './patch-meta.js';
-import { validateConfig, PATCH_SOURCE, PATCH_SOURCE_FORMAT } from './validate.js';
+import { validateConfig } from './validate.js';
 import {
   isAuthenticated,
   getUser,
@@ -235,165 +236,40 @@ function bindModalDismiss(dlg) {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Config Editor Schema (mirrors schemas/config.schema.json)
+// 2. Config Editor (compact card-based editor replacing raw JSONEditor)
 // ---------------------------------------------------------------------------
 
-let configEditor = null;
 let configOriginalJson = null;
-let configCachedObj = null;
 
-function getConfigObject() {
-  if (configEditor && configEditor._ambReady) {
-    try {
-      configCachedObj = configEditor.getValue();
-      return configCachedObj;
-    } catch { /* fall through */ }
-  }
-  return configCachedObj;
-}
-
-const configSchema = {
-  title: 'AutoMorpheBuilder config.json',
-  type: 'object',
-  additionalProperties: false,
-  required: ['patch_repos', 'cli'],
-  properties: {
-    preferred_arch: {
-      type: 'string',
-      enum: ['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'],
-      default: 'arm64-v8a',
-      description: 'Android ABI the downloader prefers when multiple APKs are available.',
-    },
-    auto_update_urls: {
-      type: 'boolean',
-      default: true,
-      description: 'When true, pre_download_apks.sh writes resolved URLs back into download_urls.',
-    },
-    telegram_changelog: {
-      type: 'string',
-      enum: ['summary', 'full'],
-      title: 'Telegram changelog',
-      default: 'summary',
-      description: 'One overview with previews, or an overview followed by full per-app release changelogs.',
-    },
-    honor_patch_opt_ins: {
-      type: 'boolean',
-      description: 'Enable patches marked true in patches.json even when disabled by default upstream.',
-    },
-    patch_repos: {
-      type: 'object',
-      format: 'table',
-      title: 'Apps to build (keyed by Android package id)',
-      description: 'One entry per build. For cloned variants, key by installed package ID and set source_package.',
-      additionalProperties: {
-        type: 'object',
-        title: 'App',
-        additionalProperties: false,
-        required: ['name', 'repo', 'branch'],
-        properties: {
-          name: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]*$', description: 'Release-name slug (lowercase, hyphens).' },
-          source_package: { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$', title: 'Original package ID (variants)', description: 'Optional: stock APK package ID when installing a cloned build. Also used for automatic Google Play icon fetching in README capsule pills.' },
-          repo: { type: 'string', pattern: PATCH_SOURCE.source, description: `${PATCH_SOURCE_FORMAT}.` },
-          branch: { type: 'string', pattern: '^[A-Za-z0-9._/-]+$', description: 'Release channel: main prefers stable, dev prefers prereleases.' },
-          apkmirror_path: { type: 'string', pattern: '^[^/\\s]+/[^/\\s]+$', description: 'Optional publisher/package slug override. Falls back to dynamic search if omitted or 404.' },
-          apkpure_url: { type: 'string', pattern: '^https://\\S+$', description: 'Optional APKPure https:// override. Falls back to dynamic API lookup.' },
-          uptodown_url: { type: 'string', pattern: '^https://\\S+$', description: 'Optional Uptodown https:// app base URL override. Falls back to dynamic search.' },
-          apkcombo_url: { type: 'string', pattern: '^https://\\S+$', description: 'Optional APKCombo https:// app base URL override. Falls back to dynamic search.' },
-          min_sdk: { type: 'integer', minimum: 1, maximum: 99, description: 'Minimum Android API level required of the downloaded APK.' },
-          additional_patch_repos: {
-            type: 'array', minItems: 1, uniqueItems: true,
-            description: 'Additional bundles. Do not combine with extra_patches.',
-            items: {
-              oneOf: [
-                {
-                  title: 'Repo and branch', type: 'object', additionalProperties: false, required: ['repo', 'branch'],
-                  properties: {
-                    repo: { type: 'string', pattern: PATCH_SOURCE.source },
-                    branch: { type: 'string', pattern: '^[A-Za-z0-9._/-]+$', default: 'main' },
-                  },
-                },
-                { title: 'Repo only (main)', type: 'string', pattern: PATCH_SOURCE.source },
-              ],
-            },
-          },
-          extra_patches: {
-            type: 'object',
-            description: `Add a property per patch source (${PATCH_SOURCE_FORMAT}) and list patch names.`,
-            additionalProperties: { type: 'array', minItems: 1, items: { type: 'string', minLength: 1 } },
-          },
-          patch_options: {
-            type: 'object',
-            description: 'Add a property per patch name, then set its options by exact key.',
-            additionalProperties: {
-              type: 'object', minProperties: 1,
-              additionalProperties: { oneOf: [{ type: 'string' }, { type: 'boolean' }, { type: 'number' }] },
-            },
-          },
-          apk_version_mode: { type: 'string', title: 'Target APK version', enum: ['recommended', 'experimental'], options: { enum_titles: ['Recommended', 'Experimental'] }, description: 'Optional. Defaults to Recommended.' },
-          pin_version: { type: 'string', pattern: '^\\d+(\\.\\d+)+$', description: 'Optional. Pin a specific APK version.' },
-          pin_patch_tag: { type: 'string', pattern: '^v?\\d+(\\.\\d+)+([-.+][\\w.-]+)?$', description: 'Optional. Pin a patch tag.' },
-          display_name: { type: 'string', minLength: 1, description: 'Optional human-readable label for README/Obtainium.' },
-        },
-      },
-    },
-    cli: {
-      type: 'object',
-      title: 'morphe-desktop CLI',
-      additionalProperties: false,
-      required: ['repo', 'branch'],
-      properties: {
-        repo: { type: 'string', pattern: '^[^/\\s]+/[^/\\s]+$', description: 'owner/repo of the morphe-desktop CLI.' },
-        branch: { type: 'string', enum: ['main', 'dev'], description: 'Branch to pin the CLI jar to.' },
-      },
-    },
-    download_urls: {
-      type: 'object',
-      title: 'Resolved APK URL cache (advanced)',
-      description: 'Auto-populated by pre_download_apks.sh when auto_update_urls=true.',
-      additionalProperties: {
-        type: 'object',
-        additionalProperties: { type: 'string', format: 'uri' },
-      },
-    },
-  },
-};
-
-function buildConfigEditor(value) {
-  configCachedObj = value ? JSON.parse(JSON.stringify(value)) : null;
-  const container = $('#config-editor');
-  container.innerHTML = '';
-  configEditor = new JSONEditor(container, {
-    schema: configSchema,
-    theme: 'barebones',
-    iconlib: 'null',
-    object_layout: 'normal',
-    show_errors: 'always',
-    required_by_default: false,
-    display_required_only: true,
-    disable_collapse: false,
-    disable_edit_json: false,
-    disable_properties: false,
-    remove_empty_properties: false,
-  });
-  updateConfigSummaryWith(value);
-  runConfigValidationWith(value);
-  configEditor._ambReady = false;
-  configEditor.on('ready', () => {
-    if (configEditor._ambReady) return;
-    configEditor._ambReady = true;
-    if (value !== undefined) {
-      try { configEditor.setValue(value); } catch (e) { console.error('setValue failed:', e); }
-    }
+const configEditor = new ConfigEditor($('#config-editor'), {
+  onChange: () => {
     runConfigValidation();
     updateConfigSummary();
     patchesEditor.render();
-  });
-  configEditor.on('change', () => {
-    try { configCachedObj = configEditor.getValue(); } catch { /* ignore */ }
-    runConfigValidation();
-    updateConfigSummary();
-  });
+  },
+});
+
+function getConfigObject() {
+  return configEditor.getValue();
 }
+
+function buildConfigEditor(value) {
+  configEditor.setValue(value);
+  updateConfigSummaryWith(value);
+  runConfigValidationWith(value);
+  patchesEditor.render();
+}
+
+$('#config-mode-visual')?.addEventListener('click', () => {
+  $('#config-mode-visual').classList.add('active');
+  $('#config-mode-raw').classList.remove('active');
+  configEditor.setMode('visual');
+});
+$('#config-mode-raw')?.addEventListener('click', () => {
+  $('#config-mode-raw').classList.add('active');
+  $('#config-mode-visual').classList.remove('active');
+  configEditor.setMode('raw');
+});
 
 function getConfigJson() {
   const val = getConfigObject();
@@ -463,10 +339,7 @@ const patchesEditor = new PatchesEditor($('#patches-editor'), $('#patches-warnin
     if (!next.patch_repos[pkg].patch_options) next.patch_repos[pkg].patch_options = {};
     if (!next.patch_repos[pkg].patch_options[patchName]) next.patch_repos[pkg].patch_options[patchName] = {};
     next.patch_repos[pkg].patch_options[patchName][key] = value;
-    configCachedObj = next;
-    if (configEditor && configEditor._ambReady) {
-      configEditor.setValue(next);
-    }
+    configEditor.setValue(next);
     updateConfigSummary();
     toast('success', `Pinned ${pkg}: ${patchName}.${key} = "${value}". Commit both files together from the Commit bar.`);
   },
@@ -632,10 +505,8 @@ $('#config-fetch').addEventListener('click', async () => {
 });
 
 $('#config-clear').addEventListener('click', () => {
-  $('#config-editor').innerHTML = '';
-  configEditor = null;
+  configEditor.clear();
   configOriginalJson = null;
-  configCachedObj = null;
   clearAlert($('#config-warnings'));
   $('#config-summary').textContent = 'No data loaded';
   $('#config-actions').hidden = true;
