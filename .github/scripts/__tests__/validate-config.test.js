@@ -293,6 +293,38 @@ describe('validateConfig — per-app entry', () => {
     expect(hasError(issues, 'apkmirror_path "pub/with/extra/slashes"')).toBe(true);
   });
 
+  test('apkpure_url, uptodown_url, and apkcombo_url are optional and accept valid https URLs', () => {
+    const app = validApp();
+    delete app.apkmirror_path;
+    const omittedIssues = validateConfig({
+      patch_repos: { 'com.getmimo': app },
+      cli: { repo: 'a/b', branch: 'main' },
+    });
+    expect(omittedIssues).toEqual([]);
+
+    const presentIssues = validateConfig({
+      patch_repos: {
+        'com.getmimo': validApp({
+          apkpure_url: 'https://apkpure.com/mimo/com.getmimo',
+          uptodown_url: 'https://mimo.en.uptodown.com/android',
+          apkcombo_url: 'https://apkcombo.com/mimo/com.getmimo',
+        }),
+      },
+      cli: { repo: 'a/b', branch: 'main' },
+    });
+    expect(presentIssues).toEqual([]);
+  });
+
+  test.each(['apkpure_url', 'uptodown_url', 'apkcombo_url'])('%s rejects empty or non-https values', (field) => {
+    for (const bad of ['', 'http://example.com/app', 'not-a-url', 42]) {
+      const issues = validateConfig({
+        patch_repos: { 'com.getmimo': validApp({ [field]: bad }) },
+        cli: { repo: 'a/b', branch: 'main' },
+      });
+      expect(hasError(issues, `${field} must be a non-empty https:// URL`)).toBe(true);
+    }
+  });
+
   test('repo with whitespace is an error', () => {
     const issues = validateConfig({
       patch_repos: { 'com.getmimo': validApp({ repo: 'foo bar/baz' }) },

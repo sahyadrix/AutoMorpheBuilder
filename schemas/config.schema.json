@@ -103,7 +103,25 @@
         "apkmirror_path": {
           "type": "string",
           "pattern": "^[^/\\s]+/[^/\\s]+$",
-          "description": "Optional. APKMirror publisher/package slug (single slash, no whitespace). Without it the APKMirror sources are skipped."
+          "description": "Optional. APKMirror publisher/package slug (single slash, no whitespace). When omitted or returning 404, APKMirror search discovers it dynamically."
+        },
+        "apkpure_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://",
+          "description": "Optional. APKPure URL override. When omitted or failing, resolution falls back to APKPure dynamic version lookup and apkeep."
+        },
+        "uptodown_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://",
+          "description": "Optional. Uptodown app base URL override. When omitted, Uptodown search discovers it dynamically."
+        },
+        "apkcombo_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://",
+          "description": "Optional. APKCombo app base URL override. When omitted or returning 404, APKCombo search discovers it dynamically."
         },
         "pin_version": {
           "type": "string",

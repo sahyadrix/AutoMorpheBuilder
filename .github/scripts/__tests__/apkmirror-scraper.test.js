@@ -17,6 +17,10 @@ const {
   selectVariant,
   collectCookies,
   resolveApkmirrorReleaseSlug,
+  parseApkmirrorSearchPath,
+  discoverApkmirrorPath,
+  resolveApkmirrorApi,
+  resolveApkmirror,
 } = require('../unified-downloader');
 
 const cheerio = require('../../../src/download/html');
@@ -671,3 +675,233 @@ test.each(['2', 'Sun, 08 Nov 2026 12:00:00 GMT', 'invalid', '999999'])(
     }
   },
 );
+
+// ---------------------------------------------------------------------------
+// Dynamic Discovery & 404 Slug-Rename Fallback
+// ---------------------------------------------------------------------------
+
+describe('APKMirror dynamic discovery', () => {
+  test('parseApkmirrorSearchPath ignores generic/nav/footer links and prefers exact packageId match', () => {
+    const html = `
+      <html><body>
+        <header>
+          <a href="/apk/apkmirror/all-versions/">All Versions</a>
+          <a href="/apk/categories/tools/">Tools</a>
+        </header>
+        <nav>
+          <a href="/apk/developers/google-inc/">Developers</a>
+        </nav>
+        <div class="appRow">
+          <a href="/apk/other-dev/other-app/">Other App</a>
+        </div>
+        <div class="appRow">
+          <a href="/apk/samsung-electronics-co-ltd/samsung-internet-for-android/">Samsung Internet</a>
+          <span>com.sec.android.app.sbrowser</span>
+        </div>
+        <footer>
+          <a href="/apk/about/terms/">Terms</a>
+        </footer>
+      </body></html>
+    `;
+    expect(parseApkmirrorSearchPath(html, 'com.sec.android.app.sbrowser')).toBe(
+      'samsung-electronics-co-ltd/samsung-internet-for-android',
+    );
+  });
+
+  test('parseApkmirrorSearchPath skips excluded path and ignores generic slugs', () => {
+    const html = `
+      <div class="appRow"><a href="/apk/samsung-electronics-co-ltd/samsung-browser/">Old Slug</a></div>
+      <div class="appRow"><a href="/apk/upload/something/">Upload</a></div>
+      <div class="appRow"><a href="/apk/samsung-electronics-co-ltd/all-versions/">All</a></div>
+      <div class="appRow"><a href="/apk/samsung-electronics-co-ltd/samsung-internet-for-android/">New Slug</a></div>
+    `;
+    expect(
+      parseApkmirrorSearchPath(html, 'com.sec.android.app.sbrowser', {
+        excludePath: 'samsung-electronics-co-ltd/samsung-browser',
+      }),
+    ).toBe('samsung-electronics-co-ltd/samsung-internet-for-android');
+  });
+
+  test('parseApkmirrorSearchPath falls back to appName match before first result', () => {
+    const html = `
+      <div class="appRow"><a href="/apk/random-dev/unrelated-tool/">Unrelated</a></div>
+      <div class="appRow"><a href="/apk/acme/cool-browser/">Cool Browser</a></div>
+    `;
+    expect(parseApkmirrorSearchPath(html, 'com.acme.missing', { appName: 'cool-browser' })).toBe(
+      'acme/cool-browser',
+    );
+  });
+
+  test('discoverApkmirrorPath searches by packageId first and falls back to appName', async () => {
+    const fetchImpl = jest.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        text: async () => '<html><body>No matches</body></html>',
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        text: async () => '<div class="appRow"><a href="/apk/acme/example-app/">Example App</a></div>',
+      });
+    const solverFetchImpl = jest.fn();
+
+    const found = await discoverApkmirrorPath('com.acme.example', 'example-app', {
+      fetchImpl,
+      solverFetchImpl,
+    });
+
+    expect(found).toBe('acme/example-app');
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl.mock.calls[0][0]).toBe(
+      'https://www.apkmirror.com/?post_type=app_release&searchtype=app&s=com.acme.example',
+    );
+    expect(fetchImpl.mock.calls[1][0]).toBe(
+      'https://www.apkmirror.com/?post_type=app_release&searchtype=app&s=example-app',
+    );
+    expect(solverFetchImpl).not.toHaveBeenCalled();
+  });
+
+  test('discoverApkmirrorPath falls back to cf_get.fetchFromSolverHtml on 403 challenge', async () => {
+    const fetchImpl = jest.fn().mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      headers: { get: (k) => (k === 'cf-mitigated' ? 'challenge' : null) },
+      text: async () => '<html><title>Just a moment...</title></html>',
+    });
+    const solverFetchImpl = jest.fn().mockResolvedValueOnce({
+      html: '<div class="appRow"><a href="/apk/acme/solved-app/">com.acme.solved</a></div>',
+    });
+
+    const found = await discoverApkmirrorPath('com.acme.solved', null, {
+      fetchImpl,
+      solverFetchImpl,
+    });
+
+    expect(found).toBe('acme/solved-app');
+    expect(solverFetchImpl).toHaveBeenCalledWith(
+      'https://www.apkmirror.com/?post_type=app_release&searchtype=app&s=com.acme.solved',
+    );
+  });
+
+  test('resolveApkmirrorReleaseSlug triggers dynamic discovery when /all-versions/ returns 404', async () => {
+    const oldPath = 'samsung-electronics-co-ltd/samsung-browser';
+    const newPath = 'samsung-electronics-co-ltd/samsung-internet-for-android';
+    const newRelease = `/apk/${newPath}/samsung-internet-for-android-29-0-0-release/`;
+    const discoverImpl = jest.fn().mockResolvedValueOnce(newPath);
+    const fetchImpl = jest.fn(async (url) => {
+      if (url === `https://www.apkmirror.com/apk/${oldPath}/all-versions/`) {
+        return { ok: false, status: 404, text: async () => 'Not found' };
+      }
+      if (url === `https://www.apkmirror.com/apk/${newPath}/all-versions/`) {
+        return { ok: true, status: 200, text: async () => `<a href="${newRelease}">29.0.0</a>` };
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+
+    const url = await resolveApkmirrorReleaseSlug(oldPath, '29.0.0', {
+      packageId: 'com.sec.android.app.sbrowser',
+      fetchImpl,
+      discoverImpl,
+    });
+
+    expect(url).toBe(`https://www.apkmirror.com${newRelease}`);
+    expect(discoverImpl).toHaveBeenCalledWith(
+      'com.sec.android.app.sbrowser',
+      null,
+      expect.objectContaining({ excludePath: oldPath }),
+    );
+  });
+
+  test('resolveApkmirror discovers path when apkmirror_path is missing from config.json', async () => {
+    const pkg = 'com.example.missingpath';
+    const discovered = 'example-dev/missing-app';
+    const discoverImpl = jest.fn().mockResolvedValueOnce(discovered);
+    const releaseHref = `/apk/${discovered}/missing-app-1-0-0-release/`;
+    const variantHref = `/apk/${discovered}/missing-app-1-0-0-release/missing-app-1-0-0-android-apk-download/`;
+    const dlPageHref = `${variantHref}download/`;
+    const finalHref = 'https://www.apkmirror.com/wp-content/themes/APKMirror/download.php?id=123';
+
+    const origPromisify = require('node:util').promisify;
+    const execAsync = jest.fn(async (cmd, args) => {
+      const target = args[args.length - 1];
+      if (target.endsWith('/all-versions/')) {
+        return { stdout: `<a href="${releaseHref}">1.0.0</a>\n200` };
+      }
+      if (target === `https://www.apkmirror.com${releaseHref}`) {
+        return {
+          stdout: `<div class="variants-table"><div class="table-row"><div class="table-cell"><a class="accent_color" href="${variantHref}">1.0.0 APK</a></div><div class="table-cell">arm64-v8a</div><div class="table-cell">Android 9.0+</div><div class="table-cell">nodpi</div><div class="table-cell"></div></div></div>\n200`,
+        };
+      }
+      if (target === `https://www.apkmirror.com${variantHref}`) {
+        return { stdout: `<a class="downloadButton" href="${dlPageHref}">Download</a>\n200` };
+      }
+      if (target === `https://www.apkmirror.com${dlPageHref}`) {
+        return { stdout: `<a data-google-interstitial="false" href="${finalHref}">Here</a>\n200` };
+      }
+      throw new Error(`Unexpected curl target: ${cmd} ${target}`);
+    });
+    const spy = jest.spyOn(require('node:util'), 'promisify').mockImplementation((fn) => {
+      if (fn === require('node:child_process').execFile) return execAsync;
+      return origPromisify(fn);
+    });
+
+    try {
+      const result = await resolveApkmirror(pkg, '1.0.0', { discoverImpl });
+      expect(result).toEqual({ url: finalHref, source: 'apkmirror' });
+      expect(discoverImpl).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('resolveApkmirrorApi discovers path when apkmirror_path is missing and retries on 404', async () => {
+    const pkg = 'com.example.missingapi';
+    const prevUser = process.env.APKMIRROR_API_USER;
+    const prevPass = process.env.APKMIRROR_API_PASS;
+    process.env.APKMIRROR_API_USER = 'u';
+    process.env.APKMIRROR_API_PASS = 'p';
+
+    try {
+      const discoverMissing = jest.fn().mockResolvedValueOnce('dev/app-missing');
+      const fetchMissing = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ downloadUrl: 'https://cdn.example/missing.apk' }),
+      });
+
+      await expect(
+        resolveApkmirrorApi(pkg, '1.0.0', { discoverImpl: discoverMissing, fetchImpl: fetchMissing }),
+      ).resolves.toEqual({ url: 'https://cdn.example/missing.apk', source: 'apkmirror-api' });
+      expect(discoverMissing).toHaveBeenCalledTimes(1);
+
+      const discoverRename = jest.fn().mockResolvedValueOnce('google-inc/youtube-renamed');
+      const fetchRename = jest.fn()
+        .mockResolvedValueOnce({ ok: false, status: 404, json: async () => ({}) })
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          json: async () => ({ downloadUrl: 'https://cdn.example/renamed.apk' }),
+        });
+
+      await expect(
+        resolveApkmirrorApi('com.google.android.youtube', '20.44.38', {
+          discoverImpl: discoverRename,
+          fetchImpl: fetchRename,
+        }),
+      ).resolves.toEqual({ url: 'https://cdn.example/renamed.apk', source: 'apkmirror-api' });
+      expect(discoverRename).toHaveBeenCalledWith(
+        'com.google.android.youtube',
+        expect.anything(),
+        expect.objectContaining({ excludePath: 'google-inc/youtube' }),
+      );
+    } finally {
+      if (prevUser === undefined) delete process.env.APKMIRROR_API_USER;
+      else process.env.APKMIRROR_API_USER = prevUser;
+      if (prevPass === undefined) delete process.env.APKMIRROR_API_PASS;
+      else process.env.APKMIRROR_API_PASS = prevPass;
+    }
+  });
+});

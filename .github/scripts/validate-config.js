@@ -65,6 +65,9 @@ const KNOWN_APP_KEYS = new Set([
   'repo',
   'branch',
   'apkmirror_path',
+  'apkpure_url',
+  'uptodown_url',
+  'apkcombo_url',
   'pin_version',
   'apk_version_mode',
   'pin_patch_tag',
@@ -366,7 +369,7 @@ function validateConfig(config) {
       });
     }
 
-    // apkmirror_path (optional: without it the APKMirror sources are skipped)
+    // apkmirror_path (optional: dynamic discovery runs when omitted or 404)
     if (!('apkmirror_path' in entry)) {
       // fine
     } else if (typeof entry.apkmirror_path !== 'string' || entry.apkmirror_path.length === 0) {
@@ -386,6 +389,27 @@ function validateConfig(config) {
           `"publisher-slug/package-slug" (no slashes beyond the ` +
           `separator, no whitespace).`,
       });
+    }
+
+    // Optional per-source URL overrides (dynamic discovery runs when omitted or 404)
+    for (const urlKey of ['apkpure_url', 'uptodown_url', 'apkcombo_url']) {
+      if (!(urlKey in entry)) continue;
+      const value = entry[urlKey];
+      let valid = false;
+      if (typeof value === 'string' && value.trim().length > 0) {
+        try {
+          valid = new URL(value).protocol === 'https:';
+        } catch {
+          valid = false;
+        }
+      }
+      if (!valid) {
+        issues.push({
+          level: 'error',
+          appId,
+          message: `${urlKey} must be a non-empty https:// URL string, or be left out.`,
+        });
+      }
     }
 
     if ('apk_version_mode' in entry && !['recommended', 'experimental'].includes(entry.apk_version_mode)) {

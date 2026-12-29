@@ -151,6 +151,7 @@ describe('unified-downloader timer hygiene', () => {
       const apkmirrorApiImpl = jest.fn(() => new Promise(() => {}));
       const apkmirrorImpl = jest.fn(() => new Promise(() => {}));
       const uptodownImpl = jest.fn(() => new Promise(() => {}));
+      const apkcomboImpl = jest.fn(() => new Promise(() => {}));
 
       const resultPromise = parallelResolveSources('com.x', '1.0.0', {
         sourceResolvers: {
@@ -158,6 +159,7 @@ describe('unified-downloader timer hygiene', () => {
           apkmirrorApi: apkmirrorApiImpl,
           apkmirror: apkmirrorImpl,
           uptodown: uptodownImpl,
+          apkcombo: apkcomboImpl,
         },
       });
 
@@ -191,6 +193,7 @@ describe('unified-downloader timer hygiene', () => {
         apkmirrorApi: jest.fn(async () => ({ url: 'https://b/b.apk', source: 'apkmirror-api' })),
         apkmirror: jest.fn(async () => ({ url: 'https://c/c.apk', source: 'apkmirror' })),
         uptodown: jest.fn(async () => ({ url: 'https://d/d.apk', source: 'uptodown' })),
+        apkcombo: jest.fn(async () => ({ url: 'https://e/e.apk', source: 'apkcombo' })),
       };
 
       const result = await parallelResolveSources('com.x', '1.0.0', {
@@ -208,6 +211,7 @@ describe('unified-downloader timer hygiene', () => {
         apkmirrorApi: jest.fn(async () => { throw new Error('api 403'); }),
         apkmirror: jest.fn(async () => { throw new Error('playwright hung'); }),
         uptodown: jest.fn(async () => { throw new Error('uptodown 503'); }),
+        apkcombo: jest.fn(async () => { throw new Error('apkcombo 503'); }),
       };
 
       await expect(

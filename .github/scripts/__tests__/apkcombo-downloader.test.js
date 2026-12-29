@@ -28,6 +28,8 @@ const { isChallenge, fetchFromSolverHtml } = require('../cf_get');
 const {
   getApkcomboUrl,
   buildAppBaseUrl,
+  parseSearchBaseUrl,
+  discoverApkcomboUrl,
   resolveApkcomboUrl,
 } = require('../apkcombo-downloader');
 
@@ -163,6 +165,119 @@ describe('apkcombo-downloader', () => {
     await expect(resolveApkcomboUrl(TEST_PACKAGE_ID, '1.2.3')).rejects.toThrow(
       /Version 1\.2\.3 not found/,
     );
+  });
+
+  // -------------------------------------------------------------------------
+  // Dynamic Discovery (`parseSearchBaseUrl`, `discoverApkcomboUrl`, 404 Fallback)
+  // -------------------------------------------------------------------------
+
+  test('parseSearchBaseUrl prefers exact packageId match and ignores store/nav links', () => {
+    const searchHtml = `
+      <header>
+        <a href="/search/com.example.app">Search</a>
+        <a href="/downloader/com.example.app">Downloader</a>
+      </header>
+      <nav>
+        <a href="/category/tools.apps">Tools</a>
+        <a href="/en/com.example.app">English</a>
+      </nav>
+      <div class="l_item">
+        <a href="/other-app/com.other.app/">Other App</a>
+      </div>
+      <div class="l_item">
+        <a href="/example-app/${TEST_PACKAGE_ID}/">Example App</a>
+      </div>
+      <footer>
+        <a href="/how-to-install/com.example.app">How to install</a>
+      </footer>
+    `;
+    expect(parseSearchBaseUrl(searchHtml, TEST_PACKAGE_ID)).toBe(TEST_BASE_URL);
+  });
+
+  test('parseSearchBaseUrl skips excluded base URL', () => {
+    const searchHtml = `
+      <div class="l_item"><a href="/old-slug/${TEST_PACKAGE_ID}/">Old</a></div>
+      <div class="l_item"><a href="/new-slug/${TEST_PACKAGE_ID}/">New</a></div>
+    `;
+    expect(
+      parseSearchBaseUrl(searchHtml, TEST_PACKAGE_ID, {
+        excludeUrl: `https://apkcombo.com/old-slug/${TEST_PACKAGE_ID}`,
+      }),
+    ).toBe(`https://apkcombo.com/new-slug/${TEST_PACKAGE_ID}`);
+  });
+
+  test('discoverApkcomboUrl searches by packageId first and falls back to appName', async () => {
+    global.fetch
+      .mockResolvedValueOnce(mockResponse('<html><body>No results</body></html>'))
+      .mockResolvedValueOnce(
+        mockResponse(`<div class="l_item"><a href="/example-app/${TEST_PACKAGE_ID}/">Example</a></div>`),
+      );
+
+    const found = await discoverApkcomboUrl(TEST_PACKAGE_ID, 'example-app');
+    expect(found).toBe(TEST_BASE_URL);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(global.fetch.mock.calls[0][0]).toBe(
+      `https://apkcombo.com/search?q=${encodeURIComponent(TEST_PACKAGE_ID)}`,
+    );
+    expect(global.fetch.mock.calls[1][0]).toBe(
+      'https://apkcombo.com/search?q=example-app',
+    );
+  });
+
+  test('resolveApkcomboUrl falls back to dynamic search when direct /old-versions/ returns 404', async () => {
+    global.fetch
+      .mockResolvedValueOnce(mockResponse('Not Found', { status: 404 }))
+      .mockResolvedValueOnce(
+        mockResponse(`<div class="l_item"><a href="/example-app/${TEST_PACKAGE_ID}/">Example App</a></div>`),
+      )
+      .mockResolvedValueOnce(
+        mockResponse(`<a href="/example-app/${TEST_PACKAGE_ID}/download/phone-1.2.3-apk">v1.2.3 APK</a>`),
+      )
+      .mockResolvedValueOnce(
+        mockResponse('<a class="variant" href="https://apkcombo.com/r2?u=found-via-search">Download</a>'),
+      );
+
+    const result = await resolveApkcomboUrl(TEST_PACKAGE_ID, '1.2.3');
+    expect(result).toEqual({
+      url: 'https://apkcombo.com/r2?u=found-via-search',
+      source: 'apkcombo',
+    });
+    expect(fetchFromSolverHtml).not.toHaveBeenCalled();
+    expect(global.fetch.mock.calls[0][0]).toBe(
+      `https://apkcombo.com/${TEST_PACKAGE_ID}/${TEST_PACKAGE_ID}/old-versions/`,
+    );
+    expect(global.fetch.mock.calls[1][0]).toBe(
+      `https://apkcombo.com/search?q=${encodeURIComponent(TEST_PACKAGE_ID)}`,
+    );
+    expect(global.fetch.mock.calls[2][0]).toBe(`${TEST_BASE_URL}/old-versions/`);
+  });
+
+  test('resolveApkcomboUrl falls back to dynamic search when configured apkcombo_url returns 404', async () => {
+    const staleOverride = `https://apkcombo.com/stale-slug/${TEST_PACKAGE_ID}`;
+    loadConfig.mockReturnValue({
+      patch_repos: {
+        [TEST_PACKAGE_ID]: { name: 'example-app', apkcombo_url: staleOverride },
+      },
+    });
+
+    global.fetch
+      .mockResolvedValueOnce(mockResponse('Not Found', { status: 404 }))
+      .mockResolvedValueOnce(
+        mockResponse(`
+          <div class="l_item"><a href="/stale-slug/${TEST_PACKAGE_ID}/">Stale</a></div>
+          <div class="l_item"><a href="/example-app/${TEST_PACKAGE_ID}/">Fresh</a></div>
+        `),
+      )
+      .mockResolvedValueOnce(mockResponse('<a href="/r2?u=after-override-404">1.2.3</a>'));
+
+    const result = await resolveApkcomboUrl(TEST_PACKAGE_ID, '1.2.3');
+    expect(result).toEqual({
+      url: 'https://apkcombo.com/r2?u=after-override-404',
+      source: 'apkcombo',
+    });
+    expect(fetchFromSolverHtml).not.toHaveBeenCalled();
+    expect(global.fetch.mock.calls[0][0]).toBe(`${staleOverride}/old-versions/`);
+    expect(global.fetch.mock.calls[2][0]).toBe(`${TEST_BASE_URL}/old-versions/`);
   });
 });
 

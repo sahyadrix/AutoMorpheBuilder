@@ -4,15 +4,16 @@
 /**
  * @file apkcombo-downloader.js
  * @description
- * Lightweight APKCombo downloader/resolver for AutoMorpheBuilder.
+ * Resolves a direct download URL for a requested app version from APKCombo.
  *
- * Uses `cf_get.js` helpers (`getImpersonateTargets`, `isChallenge`,
- * `fetchFromSolverHtml`) to fetch APKCombo pages directly and fall back to the
- * local CF solver `/html` endpoint when challenged or unreachable.
+ * Discovery order:
+ *   1. Explicit `apkcombo_url` override in `config.json` (optional).
+ *   2. Direct package-ID URL (`https://apkcombo.com/<pkg>/<pkg>/old-versions/`).
+ *   3. Dynamic search by Android package ID (`https://apkcombo.com/search?q=<pkg>`).
+ *   4. Dynamic search by app name (from `config.json` `name` / `buildId`), if different.
  *
- * No mandatory `config.json` tag is required: it can resolve from `packageId`
- * via APKCombo's slug/package lookup, with optional `apkcombo_url` override if
- * configured for a specific app.
+ * Fetches pages directly first, and falls back to the local CF solver
+ * (`cf_get.fetchFromSolverHtml`) when challenged or unreachable.
  *
  * CLI usage:
  *   node apkcombo-downloader.js <packageId> <version>
@@ -27,29 +28,105 @@ const {
 } = require('./cf_get');
 
 // ---------------------------------------------------------------------------
-// Constants & Config Lookup
+// 1. Constants & Config Lookup
 // ---------------------------------------------------------------------------
 
 /** @constant {string} Base origin for APKCombo requests. */
 const APKCOMBO_ORIGIN = 'https://apkcombo.com';
 
+/** @constant {string} Search endpoint for dynamic app discovery. */
+const APKCOMBO_SEARCH_URL = `${APKCOMBO_ORIGIN}/search`;
+
 /** @constant {number} Timeout (ms) for direct HTTP requests. */
 const FETCH_TIMEOUT_MS = 20_000;
 
+/** @constant {string} Fallback User-Agent when impersonation targets are empty. */
+const FALLBACK_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
 /**
- * Return the optional `apkcombo_url` configured for `packageId` in `config.json`,
- * or `null` when not specified (which is the expected default).
+ * Generic APKCombo path prefixes that appear in store navigation, footer,
+ * locale, or utility links on search pages and should never be picked as apps.
+ */
+const IGNORED_APKCOMBO_SLUGS = new Set([
+  'search',
+  'category',
+  'categories',
+  'downloader',
+  'how-to-install',
+  'developer',
+  'developers',
+  'faq',
+  'about',
+  'contact',
+  'privacy',
+  'terms',
+  'dmca',
+  'blog',
+  'news',
+  'login',
+  'register',
+  'android',
+  'apps',
+  'games',
+  'top',
+  'new',
+  'hot',
+  'trending',
+  'cdn-cgi',
+  'r2',
+  'static',
+  'assets',
+  'en',
+  'es',
+  'pt',
+  'fr',
+  'de',
+  'it',
+  'ru',
+  'ja',
+  'ko',
+  'zh',
+  'ar',
+  'hi',
+  'id',
+  'vi',
+  'th',
+  'tr',
+  'pl',
+  'nl',
+]);
+
+/**
+ * Return the optional `apkcombo_url` override configured for `packageId` in
+ * `config.json`, or `null` when not specified.
  *
  * @param {string} packageId Android package name (e.g., `com.example.app`).
  * @returns {string|null}
  */
 function getApkcomboUrl(packageId) {
   const cfg = loadConfig();
+  const buildId = process.env.APK_BUILD_ID || packageId;
   const entry =
-    cfg?.patch_repos?.[packageId] ||
-    (process.env.APK_BUILD_ID ? cfg?.patch_repos?.[process.env.APK_BUILD_ID] : null);
+    cfg?.patch_repos?.[buildId] ||
+    cfg?.patch_repos?.[packageId];
   const url = entry?.apkcombo_url;
   return typeof url === 'string' && url.trim() ? url.trim() : null;
+}
+
+/**
+ * Return the configured app slug `name` for `packageId` from `config.json`, or `null`.
+ *
+ * @param {string} packageId
+ * @returns {string|null}
+ */
+function getAppName(packageId) {
+  const cfg = loadConfig();
+  const buildId = process.env.APK_BUILD_ID || packageId;
+  const entry =
+    cfg?.patch_repos?.[buildId] ||
+    cfg?.patch_repos?.[packageId];
+  return typeof entry?.name === 'string' && entry.name.trim() ? entry.name.trim() : null;
 }
 
 /**
@@ -65,21 +142,37 @@ function toAbsoluteUrl(href) {
   return `${APKCOMBO_ORIGIN}${href.startsWith('/') ? '' : '/'}${href}`;
 }
 
+/**
+ * Resolve the initial base APKCombo app URL using optional `apkcombo_url`
+ * override or APKCombo's package-name URL path.
+ *
+ * @param {string} packageId
+ * @returns {string}
+ */
+function buildAppBaseUrl(packageId) {
+  const configured = getApkcomboUrl(packageId);
+  if (configured) {
+    return configured.replace(/\/+$/, '');
+  }
+  // Fallback slugless form; APKCombo redirects `/<pkg>/<pkg>/` or matches by package id.
+  return `${APKCOMBO_ORIGIN}/${encodeURIComponent(packageId)}/${encodeURIComponent(packageId)}`;
+}
+
 // ---------------------------------------------------------------------------
-// HTTP + Cloudflare Fallback
+// 2. HTTP Fetch with CF Solver Fallback
 // ---------------------------------------------------------------------------
 
 /**
  * Fetch HTML from `url`, falling back to `cf_get.fetchFromSolverHtml()` if the
  * direct request fails or returns a Cloudflare challenge page.
+ * Preserves clean non-challenge HTTP 404 errors so callers can trigger dynamic
+ * discovery without wasting a solver call.
  *
  * @param {string} url
  * @returns {Promise<string>}
  */
 async function fetchHtml(url) {
-  const ua =
-    getImpersonateTargets()[0]?.userAgent ||
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  const ua = getImpersonateTargets()[0]?.userAgent || FALLBACK_USER_AGENT;
 
   try {
     const resp = await fetch(url, {
@@ -98,10 +191,20 @@ async function fetchHtml(url) {
       return text;
     }
 
+    // Preserve genuine 404s so resolveApkcomboUrl can fall back to search immediately.
+    if (resp.status === 404 && !isChallenge(resp.status, text, resp.headers)) {
+      const notFoundErr = new Error(`HTTP 404 for ${url}`);
+      notFoundErr.status = 404;
+      throw notFoundErr;
+    }
+
     console.error(
       `[apkcombo] Direct fetch challenged/failed (${resp.status}) for ${url}; trying cf-solver /html`,
     );
   } catch (err) {
+    if (err && err.status === 404) {
+      throw err;
+    }
     console.error(
       `[apkcombo] Direct fetch error for ${url}: ${err?.message || err}; trying cf-solver /html`,
     );
@@ -115,39 +218,135 @@ async function fetchHtml(url) {
 }
 
 // ---------------------------------------------------------------------------
-// Version & Download URL Resolution
+// 3. Dynamic App Discovery (No config.json URL Required)
 // ---------------------------------------------------------------------------
 
 /**
- * Resolve the base APKCombo app URL using optional `apkcombo_url` override or
- * APKCombo's package-name URL path.
+ * Extract the best APKCombo app base URL (`https://apkcombo.com/<slug>/<pkg>`)
+ * from an APKCombo search results HTML page, ignoring generic store/nav links.
  *
+ * @param {string} html
  * @param {string} packageId
- * @returns {string}
+ * @param {object} [opts={}]
+ * @param {string|null} [opts.excludeUrl=null] App base URL to ignore (e.g. after 404).
+ * @returns {string|null}
  */
-function buildAppBaseUrl(packageId) {
-  const configured = getApkcomboUrl(packageId);
-  if (configured) {
-    return configured.replace(/\/+$/, '');
-  }
-  // Fallback slugless form; APKCombo redirects `/<pkg>/<pkg>/` or matches by package id.
-  return `${APKCOMBO_ORIGIN}/${encodeURIComponent(packageId)}/${encodeURIComponent(packageId)}`;
+function parseSearchBaseUrl(html, packageId, opts = {}) {
+  const $ = htmlParser.load(html);
+  const pkgLower = String(packageId || '').toLowerCase();
+  const excluded = opts.excludeUrl
+    ? String(opts.excludeUrl).trim().replace(/\/+$/, '').toLowerCase()
+    : '';
+  const seen = new Set();
+  const candidates = [];
+
+  $('a[href]').each((_, el) => {
+    const rawHref = String($(el).attr('href') || '').trim();
+    if (!rawHref) return;
+    // Skip global nav/header/footer chrome links present on every search page.
+    if ($(el).closest('header, footer, nav').length > 0) return;
+
+    const match = rawHref.match(
+      /^(?:https?:\/\/(?:www\.)?apkcombo\.com)?\/([a-z0-9][a-z0-9-]*)\/([a-z0-9_]+(?:\.[a-z0-9_]+)+)(?:\/|$)/i,
+    );
+    if (!match) return;
+
+    const slug = match[1].toLowerCase();
+    const pkg = match[2];
+    if (IGNORED_APKCOMBO_SLUGS.has(slug)) return;
+
+    const baseUrl = `${APKCOMBO_ORIGIN}/${match[1]}/${pkg}`;
+    const baseLower = baseUrl.toLowerCase();
+    if (excluded && baseLower === excluded) return;
+    if (seen.has(baseLower)) return;
+    seen.add(baseLower);
+
+    const row = $(el).closest('.l_item, .item, .card, li');
+    const cardText = (row.length ? row : $(el).parent()).text().toLowerCase();
+    const isExactPkg = Boolean(pkgLower) && (
+      pkg.toLowerCase() === pkgLower
+      || cardText.includes(pkgLower)
+    );
+    candidates.push({ baseUrl, isExactPkg });
+  });
+
+  const exact = candidates.find((c) => c.isExactPkg);
+  return exact ? exact.baseUrl : (candidates[0]?.baseUrl || null);
 }
 
 /**
+ * Search APKCombo dynamically using `packageId` first, then optional `appName`.
+ *
+ * @param {string} packageId
+ * @param {string|null} [appName]
+ * @param {object} [opts={}]
+ * @param {string|null} [opts.excludeUrl=null] App base URL to skip (e.g. after 404).
+ * @returns {Promise<string|null>}
+ */
+async function discoverApkcomboUrl(packageId, appName = getAppName(packageId), opts = {}) {
+  const queries = [];
+  if (packageId) queries.push(packageId);
+  if (appName && String(appName).toLowerCase() !== String(packageId || '').toLowerCase()) {
+    queries.push(appName);
+  }
+
+  for (const query of queries) {
+    const searchUrl = `${APKCOMBO_SEARCH_URL}?q=${encodeURIComponent(query)}`;
+    console.error(`[apkcombo] Discovering app URL via search: ${searchUrl}`);
+    try {
+      const html = await fetchHtml(searchUrl);
+      const found = parseSearchBaseUrl(html, packageId, opts);
+      if (found) {
+        console.error(`[apkcombo] Discovered base URL for ${packageId}: ${found}`);
+        return found;
+      }
+    } catch (err) {
+      console.error(`[apkcombo] Search failed for "${query}" (${err.message})`);
+    }
+  }
+
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// 4. Version & Download URL Resolution
+// ---------------------------------------------------------------------------
+
+/**
  * Resolve a direct APKCombo download URL for the exact `version` of `packageId`.
+ * Tries the optional `apkcombo_url` override (or direct `/<pkg>/<pkg>/old-versions/`)
+ * first, and falls back to dynamic search discovery on HTTP 404.
  *
  * @param {string} packageId Android package name.
  * @param {string} version Target version string (e.g., `1.2.3`).
  * @returns {Promise<{url: string, source: 'apkcombo'}>}
  */
 async function resolveApkcomboUrl(packageId, version) {
-  const baseUrl = buildAppBaseUrl(packageId);
-  const versionsUrl = `${baseUrl}/old-versions/`;
+  let baseUrl = buildAppBaseUrl(packageId);
+  let versionsUrl = `${baseUrl}/old-versions/`;
 
-  // Step 1: Load the older-versions listing page.
+  // Step 1: Load the older-versions listing page; fall back to search on 404.
   console.error(`[apkcombo] Checking versions: ${versionsUrl}`);
-  const versionsHtml = await fetchHtml(versionsUrl);
+  let versionsHtml;
+  try {
+    versionsHtml = await fetchHtml(versionsUrl);
+  } catch (err) {
+    if (!err || err.status !== 404) {
+      throw err;
+    }
+    console.error(`[apkcombo] ${versionsUrl} returned 404; trying dynamic discovery...`);
+    const discovered = await discoverApkcomboUrl(packageId, getAppName(packageId), {
+      excludeUrl: baseUrl,
+    });
+    if (!discovered) {
+      throw new Error(`Could not locate APKCombo page for ${packageId}`, { cause: err });
+    }
+    baseUrl = discovered.replace(/\/+$/, '');
+    versionsUrl = `${baseUrl}/old-versions/`;
+    console.error(`[apkcombo] Checking discovered versions: ${versionsUrl}`);
+    versionsHtml = await fetchHtml(versionsUrl);
+  }
+
   const $v = htmlParser.load(versionsHtml);
 
   // Step 2: Match the exact version entry link on the listing page.
@@ -197,7 +396,7 @@ async function resolveApkcomboUrl(packageId, version) {
 }
 
 // ---------------------------------------------------------------------------
-// CLI Entrypoint
+// 5. CLI Entrypoint
 // ---------------------------------------------------------------------------
 
 async function main() {
@@ -220,5 +419,7 @@ if (require.main === module) {
 module.exports = {
   getApkcomboUrl,
   buildAppBaseUrl,
+  parseSearchBaseUrl,
+  discoverApkcomboUrl,
   resolveApkcomboUrl,
 };

@@ -6,15 +6,21 @@
  * @description
  * Unified APK Downloader for AutoMorpheBuilder.
  *
+ * Discovery order (consistent across all four fallback sources):
+ *   1. Explicit optional `config.json` override (`apkmirror_path`,
+ *      `apkpure_url`, `uptodown_url`, `apkcombo_url`).
+ *   2. Dynamic discovery by Android `packageId`.
+ *   3. Dynamic discovery by app `name` (from `config.json` / `APK_BUILD_ID`).
+ *
  * Default fallback chain (when source sharding is OFF):
  *   1. goopdl (Google Play, when enabled)
  *   2. apkpure-exact (exact build code listed in patch metadata)
  *   3. URL cache (~/.cache/auto-morphe-builder/urls/)
  *   4. config.json download_urls (auto-managed)
- *   5. APKMirror (API, then Playwright/scraper)
- *   6. APKPure (apkeep / direct variant resolver)
- *   7. Uptodown (optional `uptodown_url` override, otherwise dynamic search)
- *   8. APKCombo (optional `apkcombo_url`, otherwise packageId lookup)
+ *   5. APKMirror (API, then scraper/Playwright; dynamic search when omitted or 404)
+ *   6. APKPure (optional `apkpure_url`, otherwise dynamic `app_version` API / `apkeep`)
+ *   7. Uptodown (optional `uptodown_url`, otherwise dynamic search)
+ *   8. APKCombo (optional `apkcombo_url`, otherwise direct pkg URL / dynamic search)
  *
  * Source sharding (OFF by default):
  *   When `SOURCE_SHARDING=on` (or `SOURCE_SHARDING_DEFAULT = true`), the
@@ -31,6 +37,7 @@ const { withApkmirrorPacing } = require('./apkmirror-pacing');
 const { downloadWithGoopdl } = require('./goopdl-downloader');
 const { resolveUptodownUrl } = require('./uptodown-downloader');
 const { resolveApkcomboUrl } = require('./apkcombo-downloader');
+const { isChallenge, fetchFromSolverHtml } = require('./cf_get');
 const { openApkmirror, navigateApkmirror, extractVersionCode } = require('./apkmirror-browser');
 const { ABI_MISMATCH, validateDownloadedApkAbi } = require('./apk-abi-validator');
 const { detectApkShape } = require('./apk-selection');
@@ -170,14 +177,67 @@ const ZIP_TAIL_BYTES = 65558;
 // ---------------------------------------------------------------------------
 
 /**
- * Get APKMirror path for a package from `config.json` `patch_repos`.
+ * Get optional APKMirror path override for a package from `config.json`.
  *
  * @param {string} packageId
  * @returns {string|null}
  */
 function getApkmirrorPath(packageId) {
   const config = loadConfig();
-  return config.patch_repos?.[process.env.APK_BUILD_ID || packageId]?.apkmirror_path || null;
+  const buildId = process.env.APK_BUILD_ID || packageId;
+  const raw = config?.patch_repos?.[buildId]?.apkmirror_path
+    || config?.patch_repos?.[packageId]?.apkmirror_path;
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+}
+
+/**
+ * Return the configured app slug `name` for `packageId` from `config.json`, or `null`.
+ *
+ * @param {string} packageId
+ * @returns {string|null}
+ */
+function getAppName(packageId) {
+  const config = loadConfig();
+  const buildId = process.env.APK_BUILD_ID || packageId;
+  const entry = config?.patch_repos?.[buildId] || config?.patch_repos?.[packageId];
+  return typeof entry?.name === 'string' && entry.name.trim() ? entry.name.trim() : null;
+}
+
+/**
+ * Return the optional `apkpure_url` override configured for `packageId` in
+ * `config.json`, or `null` when not specified.
+ *
+ * @param {string} packageId
+ * @returns {string|null}
+ */
+function getApkpureUrl(packageId) {
+  const config = loadConfig();
+  const buildId = process.env.APK_BUILD_ID || packageId;
+  const entry = config?.patch_repos?.[buildId] || config?.patch_repos?.[packageId];
+  return typeof entry?.apkpure_url === 'string' && entry.apkpure_url.trim()
+    ? entry.apkpure_url.trim()
+    : null;
+}
+
+/**
+ * Extract an Android package ID from an optional `apkpure_url` page override
+ * (e.g. `https://apkpure.com/youtube/com.google.android.youtube`).
+ *
+ * @param {string|null} apkpureUrl
+ * @returns {string|null}
+ */
+function extractPackageIdFromApkpureUrl(apkpureUrl) {
+  if (!apkpureUrl) return null;
+  try {
+    const parsed = new URL(apkpureUrl);
+    if (parsed.protocol !== 'https:') return null;
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    return [...segments].reverse().find((seg) =>
+      /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(seg),
+    ) || null;
+  } catch {
+    return null;
+  }
 }
 
 function wantedArch() {
@@ -189,8 +249,219 @@ function hasApkmirrorApiCreds(env = process.env) {
 }
 
 // ---------------------------------------------------------------------------
-// 3. APKMirror Slug & HTTP Fetch
+// 3. APKMirror Slug, Dynamic Discovery & HTTP Fetch
 // ---------------------------------------------------------------------------
+
+const APKMIRROR_ORIGIN = 'https://www.apkmirror.com';
+
+/**
+ * Generic APKMirror first-level segments under `/apk/` that appear in nav,
+ * category, or footer links and should never be selected as a target app.
+ */
+const IGNORED_APKMIRROR_DEVS = new Set([
+  'apkmirror',
+  'category',
+  'categories',
+  'developer',
+  'developers',
+  'android-version',
+  'android-versions',
+  'upload',
+  'uploads',
+  'popular',
+  'latest',
+  'new',
+  'recent',
+  'trending',
+  'search',
+  'tag',
+  'tags',
+  'page',
+  'feed',
+  'rss',
+  'faq',
+  'about',
+  'contact',
+  'privacy',
+  'terms',
+  'dmca',
+  'donate',
+  'submit',
+  'login',
+  'register',
+  'settings',
+  'compare',
+  'wp-admin',
+  'wp-content',
+  'wp-json',
+]);
+
+/**
+ * Generic second-level segments under `/apk/<dev>/<slug>/` that are not app slugs.
+ */
+const IGNORED_APKMIRROR_SLUGS = new Set([
+  'all-versions',
+  'page',
+  'feed',
+  'rss',
+  'upload',
+  'uploads',
+  'latest',
+  'popular',
+  'trending',
+  'variant',
+  'download',
+]);
+
+/**
+ * Extract the best APKMirror `<developer>/<app-slug>` path from an APKMirror
+ * search results HTML page, ignoring generic/non-app links and any
+ * `opts.excludePath` (e.g. a configured slug whose `/all-versions/` 404'd).
+ *
+ * @param {string} html
+ * @param {string} packageId
+ * @param {object} [opts={}]
+ * @param {string|null} [opts.appName=null]
+ * @param {string|null} [opts.excludePath=null]
+ * @param {object} [opts.cheerioImpl]
+ * @returns {string|null}
+ */
+function parseApkmirrorSearchPath(html, packageId, opts = {}) {
+  const cheerioImpl = opts.cheerioImpl || htmlParser;
+  const $ = cheerioImpl.load(html);
+  const pkgLower = String(packageId || '').toLowerCase();
+  const nameLower = String(opts.appName || '').toLowerCase();
+  const excluded = opts.excludePath
+    ? String(opts.excludePath).trim().replace(/^\/+|\/+$/g, '').toLowerCase()
+    : '';
+  const seen = new Set();
+  const candidates = [];
+
+  $('a[href*="/apk/"]').each((_, el) => {
+    const href = String($(el).attr('href') || '').trim();
+    if (!href) return;
+    // Ignore global header/footer/nav links present on every search page.
+    if ($(el).closest('header, footer, nav').length > 0) return;
+
+    const match = href.match(
+      /^(?:https?:\/\/(?:www\.)?apkmirror\.com)?\/apk\/([a-z0-9][a-z0-9._-]*)\/([a-z0-9][a-z0-9._-]*)(?:\/|$)/i,
+    );
+    if (!match) return;
+
+    const dev = match[1].toLowerCase();
+    const slug = match[2].toLowerCase();
+    if (IGNORED_APKMIRROR_DEVS.has(dev) || IGNORED_APKMIRROR_SLUGS.has(slug)) return;
+    if (/\.(?:php|xml|json|css|js|png|jpg|jpeg|svg|ico)$/i.test(slug)) return;
+
+    const candidate = `${dev}/${slug}`;
+    if (excluded && candidate === excluded) return;
+    if (seen.has(candidate)) return;
+    seen.add(candidate);
+
+    // Scope card text to the nearest result row (not a page-wide wrapper div).
+    const row = $(el).closest('.appRow, .listWidget, .infoSlide, li');
+    const cardText = (row.length ? row : $(el).parent()).text().toLowerCase();
+    const linkText = $(el).text().toLowerCase();
+    const isExactPkg = Boolean(pkgLower) && (href.toLowerCase().includes(pkgLower) || cardText.includes(pkgLower));
+    const isNameMatch = Boolean(nameLower) && (
+      slug.includes(nameLower)
+      || linkText.includes(nameLower)
+      || cardText.includes(nameLower)
+    );
+    candidates.push({ candidate, isExactPkg, isNameMatch });
+  });
+
+  const exact = candidates.find((c) => c.isExactPkg);
+  if (exact) return exact.candidate;
+  const byName = candidates.find((c) => c.isNameMatch);
+  if (byName) return byName.candidate;
+  return candidates[0]?.candidate || null;
+}
+
+/**
+ * Search APKMirror dynamically using `packageId` first, then optional `appName`.
+ * Routes direct requests through `apkmirrorFetch` (keeping `withApkmirrorPacing`
+ * active) and falls back to `cf_get.fetchFromSolverHtml` on 403/challenge.
+ *
+ * @param {string} packageId
+ * @param {string|null} [appName]
+ * @param {object} [opts={}]
+ * @param {string|null} [opts.excludePath=null] Configured path to skip (e.g. after 404).
+ * @param {Function} [opts.fetchImpl] Optional fetch override for tests.
+ * @param {Function} [opts.solverFetchImpl] Optional CF solver override for tests.
+ * @param {object} [opts.cheerioImpl] Optional HTML parser override for tests.
+ * @returns {Promise<string|null>}
+ */
+async function discoverApkmirrorPath(packageId, appName = getAppName(packageId), opts = {}) {
+  const fetchImpl = opts.fetchImpl || apkmirrorFetch;
+  const solverFetchImpl = opts.solverFetchImpl || fetchFromSolverHtml;
+  const queries = [];
+  if (packageId) queries.push(packageId);
+  if (appName && String(appName).toLowerCase() !== String(packageId || '').toLowerCase()) {
+    queries.push(appName);
+  }
+
+  for (const query of queries) {
+    const searchUrl = `${APKMIRROR_ORIGIN}/?post_type=app_release&searchtype=app&s=${encodeURIComponent(query)}`;
+    console.error(`[apkmirror] Discovering app path via search: ${searchUrl}`);
+
+    let html = null;
+    let skipSolver = false;
+    try {
+      // Only pass fetch-style options to a custom fetchImpl; apkmirrorFetch expects (url, cookies, referer).
+      const response = opts.fetchImpl
+        ? await fetchImpl(searchUrl, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:124.0) Gecko/20100101 Firefox/124.0',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+        })
+        : await apkmirrorFetch(searchUrl);
+      const text = await response.text();
+      if (response.ok && !isChallenge(response.status, text, response.headers)) {
+        html = text;
+      } else if (response.status === 429) {
+        throw Object.assign(new Error(`HTTP 429 for ${searchUrl}`), { status: 429 });
+      } else if (response.status === 404 && !isChallenge(response.status, text, response.headers)) {
+        console.error(`[apkmirror] Search returned 404 for "${query}"`);
+        skipSolver = true;
+      } else {
+        console.error(`[apkmirror] Search challenged/blocked (${response.status}); trying cf-solver...`);
+      }
+    } catch (err) {
+      if (err && err.status === 429) throw err;
+      if (err && err.status === 404) {
+        console.error(`[apkmirror] Search returned 404 for "${query}"`);
+        skipSolver = true;
+      } else {
+        console.error(`[apkmirror] Direct search failed for "${query}" (${err.message}); trying cf-solver...`);
+      }
+    }
+
+    if (!html && !skipSolver) {
+      try {
+        const solverRes = await solverFetchImpl(searchUrl);
+        html = solverRes?.html || null;
+      } catch (solverErr) {
+        console.error(`[apkmirror] cf-solver search failed for "${query}" (${solverErr.message})`);
+      }
+    }
+
+    if (!html) continue;
+
+    const found = parseApkmirrorSearchPath(html, packageId, {
+      appName,
+      excludePath: opts.excludePath,
+      cheerioImpl: opts.cheerioImpl,
+    });
+    if (found) {
+      console.error(`[apkmirror] Discovered path for ${packageId}: ${found}`);
+      return found;
+    }
+  }
+
+  return null;
+}
 
 async function resolveApkmirrorReleaseSlug(apkmirrorPath, version, opts = {}) {
   const page = opts.page;
@@ -243,6 +514,35 @@ async function resolveApkmirrorReleaseSlug(apkmirrorPath, version, opts = {}) {
     if (!inferred) throw new Error(`No release link found ending in any of: ${tailCandidates.join(', ')}`);
   } catch (err) {
     if (err.status === 429) throw err;
+    // On a genuine 404 (e.g. slug renamed from samsung-browser to
+    // samsung-internet-for-android), try dynamic search once before falling back.
+    if (err.status === 404 && !opts._isRediscovery && !/Cloudflare block/.test(err.message)) {
+      const pkg = opts.packageId || null;
+      const appName = opts.appName !== undefined ? opts.appName : (pkg ? getAppName(pkg) : null);
+      const fallbackQuery = apkmirrorPath.split('/').pop() || null;
+      const discoverImpl = opts.discoverImpl || discoverApkmirrorPath;
+      if (pkg || fallbackQuery) {
+        console.error(`[apkmirror-slug-resolve] ${apkmirrorPath}/all-versions/ returned 404; trying dynamic discovery...`);
+        try {
+          const discovered = await discoverImpl(pkg || fallbackQuery, appName, {
+            excludePath: apkmirrorPath,
+            fetchImpl: opts.fetchImpl,
+            solverFetchImpl: opts.solverFetchImpl,
+            cheerioImpl,
+          });
+          if (discovered && discovered !== apkmirrorPath) {
+            console.error(`[apkmirror-slug-resolve] Rediscovered slug ${apkmirrorPath} → ${discovered}`);
+            return await resolveApkmirrorReleaseSlug(discovered, version, {
+              ...opts,
+              _isRediscovery: true,
+            });
+          }
+        } catch (discoverErr) {
+          if (discoverErr && discoverErr.status === 429) throw discoverErr;
+          console.error(`[apkmirror-slug-resolve] Dynamic discovery failed (${discoverErr.message})`);
+        }
+      }
+    }
     console.error(`[apkmirror-slug-resolve] ${apkmirrorPath} v${version} → fallback (${err.message})`);
     return fallback;
   }
@@ -464,6 +764,32 @@ async function resolveApkeep(packageId, version, _opts = {}) {
 
   console.error(`[apkeep-resolve] Resolving ${packageId} v${version}`);
 
+  // Honor optional `apkpure_url` override when present in config.json.
+  const apkpureUrl = getApkpureUrl(packageId);
+  if (apkpureUrl) {
+    try {
+      const parsed = new URL(apkpureUrl);
+      const isDirectBinary = parsed.protocol === 'https:' && (
+        parsed.hostname === 'd.apkpure.com'
+        || parsed.hostname === 'download.pureapk.com'
+        || /\.(?:apk|xapk)$/i.test(parsed.pathname)
+      );
+      if (isDirectBinary) {
+        console.error(`[apkeep-resolve] Using configured apkpure_url override: ${apkpureUrl}`);
+        return { url: apkpureUrl, source: 'apkeep' };
+      }
+      const overridePkg = extractPackageIdFromApkpureUrl(apkpureUrl);
+      if (overridePkg && overridePkg !== packageId) {
+        console.error(`[apkeep-resolve] Trying packageId from apkpure_url override: ${overridePkg}`);
+        const overrideUrl = await resolveApkeepVariant(overridePkg, version);
+        return { url: overrideUrl, source: 'apkeep' };
+      }
+    } catch (overrideErr) {
+      // Fall back to standard dynamic resolution by packageId.
+      console.error(`[apkeep-resolve] apkpure_url override failed (${overrideErr.message}); falling back to ${packageId}`);
+    }
+  }
+
   try {
     const arm64Url = await resolveApkeepVariant(packageId, version);
     return { url: arm64Url, source: 'apkeep' };
@@ -473,34 +799,59 @@ async function resolveApkeep(packageId, version, _opts = {}) {
   }
 }
 
-async function resolveApkmirrorApi(packageId, version) {
+async function resolveApkmirrorApi(packageId, version, opts = {}) {
   console.error(`[apkmirror-api-resolve] Resolving ${packageId} v${version}`);
 
-  const apkmirrorPath = getApkmirrorPath(packageId);
+  const discoverImpl = opts.discoverImpl || discoverApkmirrorPath;
+  const fetchImpl = opts.fetchImpl || fetch;
+  const configuredPath = getApkmirrorPath(packageId);
+  let apkmirrorPath = configuredPath;
   if (!apkmirrorPath) {
-    throw new Error(`No APKMirror path for ${packageId}`);
+    apkmirrorPath = await discoverImpl(packageId, getAppName(packageId), opts);
+  }
+  if (!apkmirrorPath) {
+    throw new Error(`Could not locate APKMirror path for ${packageId}`);
   }
 
-  const apiUrl = `https://www.apkmirror.com/wp-json/apkm/v1/${apkmirrorPath}/${version}`;
-
-  try {
-    const response = await fetch(apiUrl, {
+  const fetchApi = async (slugPath) => {
+    const apiUrl = `https://www.apkmirror.com/wp-json/apkm/v1/${slugPath}/${version}`;
+    const response = await fetchImpl(apiUrl, {
       signal: AbortSignal.timeout(TIMEOUTS.sourceResolve),
       headers: {
         Authorization: apkMirrorAuthHeader(),
         Accept: 'application/json',
       },
     });
-
     if (!response.ok) {
-      throw new Error(`API returned ${response.status}`);
+      throw Object.assign(new Error(`API returned ${response.status}`), { status: response.status });
     }
-
     const data = await response.json();
-    const downloadUrl = data.downloadUrl;
-
-    if (!downloadUrl) {
+    if (!data.downloadUrl) {
       throw new Error('No download URL in API response');
+    }
+    return data.downloadUrl;
+  };
+
+  try {
+    let downloadUrl;
+    try {
+      downloadUrl = await fetchApi(apkmirrorPath);
+    } catch (firstErr) {
+      // Retry once with dynamic discovery if a configured slug returns 404.
+      if (configuredPath && firstErr.status === 404) {
+        console.error(`[apkmirror-api-resolve] ${apkmirrorPath} returned 404; trying dynamic discovery...`);
+        const rediscovered = await discoverImpl(packageId, getAppName(packageId), {
+          ...opts,
+          excludePath: apkmirrorPath,
+        });
+        if (rediscovered && rediscovered !== apkmirrorPath) {
+          downloadUrl = await fetchApi(rediscovered);
+        } else {
+          throw firstErr;
+        }
+      } else {
+        throw firstErr;
+      }
     }
 
     console.error(`[apkmirror-api-resolve] Got URL: ${downloadUrl}`);
@@ -511,15 +862,19 @@ async function resolveApkmirrorApi(packageId, version) {
   }
 }
 
-async function resolveApkmirror(packageId, version) {
+async function resolveApkmirror(packageId, version, opts = {}) {
   console.error(`[apkmirror-resolve] Resolving ${packageId} v${version}`);
 
-  const apkmirrorPath = getApkmirrorPath(packageId);
+  const discoverImpl = opts.discoverImpl || discoverApkmirrorPath;
+  let apkmirrorPath = getApkmirrorPath(packageId);
   if (!apkmirrorPath) {
-    throw new Error(`No APKMirror path for ${packageId}`);
+    apkmirrorPath = await discoverImpl(packageId, getAppName(packageId), opts);
+  }
+  if (!apkmirrorPath) {
+    throw new Error(`Could not locate APKMirror path for ${packageId}`);
   }
 
-  const url = await resolveApkmirrorUrl(apkmirrorPath, version);
+  const url = await resolveApkmirrorUrl(apkmirrorPath, version, { ...opts, packageId });
   console.error(`[apkmirror-resolve] Got URL: ${url}`);
 
   return { url, source: 'apkmirror' };
@@ -628,18 +983,14 @@ async function downloadWithUrl(url, outputDir, packageId, version, opts = {}) {
  */
 async function parallelResolveSources(packageId, version, opts = {}) {
   const sourceResolvers = opts.sourceResolvers || {};
-  const hasPath = Boolean(getApkmirrorPath(packageId));
-  if (!hasPath) {
-    console.error(`[parallel-resolve] Skipped APKMirror: no apkmirror_path for ${packageId}`);
-  }
-  const apiConfigured = Boolean(sourceResolvers.apkmirrorApi) || (hasPath && hasApkmirrorApiCreds());
-  if (hasPath && !apiConfigured) {
+  const apiConfigured = Boolean(sourceResolvers.apkmirrorApi) || hasApkmirrorApiCreds();
+  if (!apiConfigured) {
     console.error('[apkmirror-api-resolve] Skipped: APKMIRROR_API_USER/PASS not set');
   }
-  const scraperConfigured = Boolean(sourceResolvers.apkmirror) || hasPath;
-  // Uptodown now resolves dynamically by packageId/app name when `uptodown_url` is omitted.
+  // All four sources now support optional config overrides with dynamic discovery.
+  const scraperConfigured = true;
   const uptodownConfigured = true;
-  const apkcomboConfigured = Boolean(sourceResolvers.apkcombo);
+  const apkcomboConfigured = true;
 
   const sourceBuckets = {
     apkmirror: [
@@ -647,13 +998,13 @@ async function parallelResolveSources(packageId, version, opts = {}) {
         name: 'apkmirror-api',
         fn: () => (sourceResolvers.apkmirrorApi
           ? sourceResolvers.apkmirrorApi(packageId, version)
-          : resolveApkmirrorApi(packageId, version)),
+          : resolveApkmirrorApi(packageId, version, opts)),
       }] : []),
       ...(scraperConfigured ? [{
         name: 'apkmirror',
         fn: () => (sourceResolvers.apkmirror
           ? sourceResolvers.apkmirror(packageId, version)
-          : resolveApkmirror(packageId, version)),
+          : resolveApkmirror(packageId, version, opts)),
       }] : []),
     ],
     apkeep: [{
@@ -670,7 +1021,9 @@ async function parallelResolveSources(packageId, version, opts = {}) {
     }] : [],
     apkcombo: apkcomboConfigured ? [{
       name: 'apkcombo',
-      fn: () => sourceResolvers.apkcombo(packageId, version),
+      fn: () => (sourceResolvers.apkcombo
+        ? sourceResolvers.apkcombo(packageId, version)
+        : resolveApkcomboUrl(packageId, version)),
     }] : [],
   };
 
@@ -861,11 +1214,6 @@ async function downloadWithApkeep(packageId, version, outputDir, opts = {}) {
 async function downloadWithApkmirrorApi(packageId, version, outputDir) {
   console.error(`[apkmirror-api] Attempting download for ${packageId} v${version} via API`);
 
-  const apkmirrorPath = getApkmirrorPath(packageId);
-  if (!apkmirrorPath) {
-    throw new Error(`No APKMirror path configured for ${packageId}`);
-  }
-
   if (!fs.existsSync(outputDir)) {
     fs.mkdirSync(outputDir, { recursive: true });
   }
@@ -881,7 +1229,7 @@ async function downloadWithApkmirrorApi(packageId, version, outputDir) {
   };
 }
 
-async function downloadViaPlaywright(apkmirrorPath, version, outputDir) {
+async function downloadViaPlaywright(apkmirrorPath, version, outputDir, opts = {}) {
   const config = loadConfig();
   const preferredArch = config.preferred_arch || 'arm64-v8a';
   const priorities = buildVariantPriorities(preferredArch);
@@ -891,7 +1239,10 @@ async function downloadViaPlaywright(apkmirrorPath, version, outputDir) {
   const { browser, page } = await openApkmirror(chromium);
 
   try {
-    const page1Url = await resolveApkmirrorReleaseSlug(apkmirrorPath, version, { page });
+    const page1Url = await resolveApkmirrorReleaseSlug(apkmirrorPath, version, {
+      page,
+      packageId: opts.packageId,
+    });
     console.error(`[apkmirror-pw] Page 1: ${page1Url}`);
     await navigateApkmirror(page, page1Url);
     const $1 = htmlParser.load(await page.content());
@@ -975,9 +1326,12 @@ async function downloadViaPlaywright(apkmirrorPath, version, outputDir) {
 async function downloadWithApkmirror(packageId, version, outputDir) {
   console.error(`[apkmirror] Attempting download for ${packageId} v${version}`);
 
-  const apkmirrorPath = getApkmirrorPath(packageId);
+  let apkmirrorPath = getApkmirrorPath(packageId);
   if (!apkmirrorPath) {
-    throw new Error(`No APKMirror path configured for ${packageId}`);
+    apkmirrorPath = await discoverApkmirrorPath(packageId);
+  }
+  if (!apkmirrorPath) {
+    throw new Error(`Could not locate APKMirror path for ${packageId}`);
   }
 
   if (!fs.existsSync(outputDir)) {
@@ -985,7 +1339,7 @@ async function downloadWithApkmirror(packageId, version, outputDir) {
   }
 
   console.error('[apkmirror] Starting APKMirror Playwright fallback...');
-  const result = await downloadViaPlaywright(apkmirrorPath, version, outputDir);
+  const result = await downloadViaPlaywright(apkmirrorPath, version, outputDir, { packageId });
 
   if (!result.success) {
     throw new Error('Playwright download failed');
@@ -1032,7 +1386,7 @@ async function resolveGooglePlayVersionCodeViaApkmirror(packageId, version, arch
   if (!apkmirrorPath) throw new Error('No APKMirror mapping for version discovery');
   const { browser, page } = await openApkmirror(chromium);
   try {
-    const releaseUrl = await resolveApkmirrorReleaseSlug(apkmirrorPath, version, { page });
+    const releaseUrl = await resolveApkmirrorReleaseSlug(apkmirrorPath, version, { page, packageId });
     await navigateApkmirror(page, releaseUrl);
     const priorities = buildVariantPriorities(arch).filter((p) => p.arch === arch);
     const variant = selectVariant(htmlParser.load(await page.content()), priorities);
@@ -1043,23 +1397,23 @@ async function resolveGooglePlayVersionCodeViaApkmirror(packageId, version, arch
   }
 }
 
-async function resolveApkmirrorReleaseSlugViaChromium(apkmirrorPath, version) {
+async function resolveApkmirrorReleaseSlugViaChromium(apkmirrorPath, version, opts = {}) {
   const { browser, page } = await openApkmirror(chromium);
   try {
-    return await resolveApkmirrorReleaseSlug(apkmirrorPath, version, { page });
+    return await resolveApkmirrorReleaseSlug(apkmirrorPath, version, { ...opts, page });
   } finally {
     await browser.close();
   }
 }
 
-async function resolveApkmirrorUrlViaCurl(apkmirrorPath, version, priorities) {
+async function resolveApkmirrorUrlViaCurl(apkmirrorPath, version, priorities, opts = {}) {
   let page1Url;
   try {
-    page1Url = await resolveApkmirrorReleaseSlug(apkmirrorPath, version);
+    page1Url = await resolveApkmirrorReleaseSlug(apkmirrorPath, version, { packageId: opts.packageId });
   } catch (slugErr) {
     if (!slugErr.message.includes('403')) throw slugErr;
     console.error('[apkmirror-scraper] /all-versions/ blocked by Cloudflare; retrying with Chromium');
-    page1Url = await resolveApkmirrorReleaseSlugViaChromium(apkmirrorPath, version);
+    page1Url = await resolveApkmirrorReleaseSlugViaChromium(apkmirrorPath, version, { packageId: opts.packageId });
   }
   console.error(`[apkmirror-scraper] Page 1 (curl): ${page1Url}`);
   const resp1 = await apkmirrorFetch(page1Url);
@@ -1100,13 +1454,16 @@ async function resolveApkmirrorUrlViaCurl(apkmirrorPath, version, priorities) {
   return finalUrl;
 }
 
-async function resolveApkmirrorUrlViaPlaywright(apkmirrorPath, version, priorities) {
+async function resolveApkmirrorUrlViaPlaywright(apkmirrorPath, version, priorities, opts = {}) {
   console.error(`[apkmirror-scraper] Using Playwright fallback for ${apkmirrorPath} v${version}`);
 
   const { browser, page } = await openApkmirror(chromium);
 
   try {
-    const page1Url = await resolveApkmirrorReleaseSlug(apkmirrorPath, version, { page });
+    const page1Url = await resolveApkmirrorReleaseSlug(apkmirrorPath, version, {
+      page,
+      packageId: opts.packageId,
+    });
     console.error(`[apkmirror-scraper] Page 1 (PW): ${page1Url}`);
     await navigateApkmirror(page, page1Url);
     const $1 = htmlParser.load(await page.content());
@@ -1138,17 +1495,17 @@ async function resolveApkmirrorUrlViaPlaywright(apkmirrorPath, version, prioriti
   }
 }
 
-async function resolveApkmirrorUrl(apkmirrorPath, version) {
+async function resolveApkmirrorUrl(apkmirrorPath, version, opts = {}) {
   const config = loadConfig();
   const preferredArch = config.preferred_arch || 'arm64-v8a';
   const priorities = buildVariantPriorities(preferredArch);
 
   try {
-    return await resolveApkmirrorUrlViaCurl(apkmirrorPath, version, priorities);
+    return await resolveApkmirrorUrlViaCurl(apkmirrorPath, version, priorities, opts);
   } catch (e) {
     if (e.message.includes('403')) {
       console.error('[apkmirror-scraper] curl blocked by Cloudflare, switching to Playwright');
-      return resolveApkmirrorUrlViaPlaywright(apkmirrorPath, version, priorities);
+      return resolveApkmirrorUrlViaPlaywright(apkmirrorPath, version, priorities, opts);
     }
     throw e;
   }
@@ -1385,17 +1742,12 @@ async function download(packageId, version, outputDir, opts = {}) {
   const seqOrder = getShardedOrder(packageId, DEFAULT_SHARD_ORDER, shardingOn);
   console.error(`[download] Falling back to sequential resolution (${seqOrder.join(' -> ')})`);
 
-  const hasPath = Boolean(getApkmirrorPath(packageId));
   let lastError;
 
   for (const sourceKey of seqOrder) {
     checkBudget();
 
     if (sourceKey === 'apkmirror') {
-      if (!hasPath) {
-        console.error(`[apkmirror] Skipped: no apkmirror_path for ${packageId}`);
-        continue;
-      }
       if (hasApkmirrorApiCreds()) {
         try {
           const result = await downloadWithApkmirrorApi(packageId, version, outputDir);
@@ -1468,7 +1820,7 @@ async function download(packageId, version, outputDir, opts = {}) {
     }
   }
 
-  throw finalError(lastError || new Error(`No source produced a usable ${packageId} ${version}${hasPath ? '' : ' (APKMirror skipped: no apkmirror_path)'}`));
+  throw finalError(lastError || new Error(`No source produced a usable ${packageId} ${version}`));
 }
 
 // ---------------------------------------------------------------------------
@@ -1519,6 +1871,12 @@ module.exports = {
   resolveGooglePlayVersionCode,
   resolveGooglePlayVersionCodeViaApkpure,
   fetchApkpureVersionListing,
+  getApkmirrorPath,
+  getApkpureUrl,
+  parseApkmirrorSearchPath,
+  discoverApkmirrorPath,
+  resolveApkmirrorApi,
+  resolveApkmirror,
   resolveApkmirrorUrl,
   resolveApkeep,
   resolveApkeepVariant,

@@ -74,6 +74,8 @@ const {
   download,
   resolveApkeep,
   resolveApkeepVariant,
+  isSourceShardingEnabled,
+  DEFAULT_SHARD_ORDER,
 } = unifiedDownloader;
 
 // ---------------------------------------------------------------------------
@@ -120,6 +122,11 @@ function stubUptodownFail() {
   return Promise.reject(new Error('uptodown unavailable (mocked)'));
 }
 
+/** Stub APKCombo resolver so isolated parallel-resolve tests do not hit live search. */
+function stubApkcomboFail() {
+  return Promise.reject(new Error('apkcombo unavailable (mocked)'));
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   installFixtureTools();
@@ -159,6 +166,7 @@ describe('parallelResolveSources', () => {
       sourceResolvers: {
         apkmirror: fixtureApkmirrorResolver,
         uptodown: stubUptodownFail,
+        apkcombo: stubApkcomboFail,
       },
     });
     expect(result).toEqual({
@@ -169,25 +177,36 @@ describe('parallelResolveSources', () => {
     expect(execFile).not.toHaveBeenCalled();
   });
 
-  test('skips every APKMirror source when the package has no apkmirror_path', async () => {
+  test('attempts APKMirror sources via dynamic discovery when the package has no apkmirror_path', async () => {
     global.fetch = jest.fn(() => Promise.reject(new Error('fetch should not be called')));
+    const apkmirrorApi = jest.fn(() => Promise.reject(new Error('api: not found')));
+    const apkmirror = jest.fn(() => Promise.reject(new Error('scraper: not found')));
     const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
     try {
       await expect(parallelResolveSources('com.example.nopath', VER, {
         execFileImpl: execFile,
         sourceResolvers: {
+          apkmirrorApi,
+          apkmirror,
           apkeep: () => Promise.reject(new Error('apkeep: not found')),
           uptodown: stubUptodownFail,
+          apkcombo: stubApkcomboFail,
         },
       })).rejects.toThrow();
 
       const lines = errSpy.mock.calls.map((c) => c.join(' '));
-      expect(lines.some((l) => l.includes('[parallel-resolve] Skipped APKMirror'))).toBe(true);
-      expect(lines.some((l) => /\[parallel-resolve\] apkmirror(-api)? failed/.test(l))).toBe(false);
+      expect(lines.some((l) => l.includes('[parallel-resolve] Skipped APKMirror'))).toBe(false);
+      expect(apkmirrorApi).toHaveBeenCalledTimes(1);
+      expect(apkmirror).toHaveBeenCalledTimes(1);
       expect(global.fetch).not.toHaveBeenCalled();
     } finally {
       errSpy.mockRestore();
     }
+  });
+
+  test('keeps source sharding disabled by default with expected order', () => {
+    expect(isSourceShardingEnabled({})).toBe(false);
+    expect(DEFAULT_SHARD_ORDER).toEqual(['apkmirror', 'apkeep', 'uptodown', 'apkcombo']);
   });
 
   test('returns the first fulfilled source by index (apkmirror-api wins when it succeeds)', async () => {
@@ -201,6 +220,7 @@ describe('parallelResolveSources', () => {
         apkmirror: fixtureApkmirrorResolver,
         apkeep,
         uptodown: stubUptodownFail,
+        apkcombo: stubApkcomboFail,
       },
     });
     expect(result).toEqual({ url: apiUrl, source: 'apkmirror-api' });
@@ -217,6 +237,7 @@ describe('parallelResolveSources', () => {
       sourceResolvers: {
         apkmirror: fixtureApkmirrorResolver,
         uptodown: stubUptodownFail,
+        apkcombo: stubApkcomboFail,
       },
     });
     expect(result.source).toBe('apkmirror-api');
@@ -232,6 +253,7 @@ describe('parallelResolveSources', () => {
       sourceResolvers: {
         apkmirror: () => Promise.reject(new Error('fixture resolver down')),
         uptodown: stubUptodownFail,
+        apkcombo: stubApkcomboFail,
       },
     })).rejects.toThrow(/All sources failed/);
     expect(execFile).not.toHaveBeenCalled();
@@ -250,6 +272,7 @@ describe('parallelResolveSources', () => {
       sourceResolvers: {
         apkmirror: async () => ({ url: 'https://example.invalid/apkmirror/last.apk', source: 'apkmirror' }),
         uptodown: stubUptodownFail,
+        apkcombo: stubApkcomboFail,
       },
     });
     expect(result).toEqual({ url: 'https://example.invalid/apkmirror/last.apk', source: 'apkmirror' });
@@ -262,6 +285,7 @@ describe('parallelResolveSources', () => {
     const apkmirrorImpl = jest.fn(() => hangingPromise);
     const apkeepImpl = jest.fn(() => hangingPromise);
     const uptodownImpl = jest.fn(() => hangingPromise);
+    const apkcomboImpl = jest.fn(() => hangingPromise);
     global.fetch = jest.fn(() => hangingPromise);
 
     const start = Date.now();
@@ -272,6 +296,7 @@ describe('parallelResolveSources', () => {
         apkmirror: apkmirrorImpl,
         apkeep: apkeepImpl,
         uptodown: uptodownImpl,
+        apkcombo: apkcomboImpl,
       },
     });
     const elapsed = Date.now() - start;
@@ -291,6 +316,7 @@ describe('parallelResolveSources', () => {
       sourceResolvers: {
         apkmirror: () => Promise.reject(new Error('fixture resolver down')),
         uptodown: stubUptodownFail,
+        apkcombo: stubApkcomboFail,
       },
     })).rejects.toThrow(/All sources failed/);
   });
@@ -304,6 +330,7 @@ describe('parallelResolveSources', () => {
         apkmirror: () => new Promise(() => {}),
         apkeep: async () => ({ url: 'https://apkeep-fast.example/foo.xapk', source: 'apkeep' }),
         uptodown: stubUptodownFail,
+        apkcombo: stubApkcomboFail,
       },
     });
 
