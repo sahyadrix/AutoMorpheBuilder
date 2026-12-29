@@ -8,7 +8,7 @@ const { jobs } = yaml.load(fs.readFileSync(path.resolve(__dirname, '../../workfl
 
 test.each([
   ['check-versions', 'Pre-download APKs (parallel)'],
-  ['check-versions', 'Upload pre-downloaded APKs'],
+  ['check-versions', 'Upload pre-downloaded APKs (per app)'],
   ['build', 'Restore pre-downloaded APKs from check-versions'],
 ])('%s: %s honours PRE_DOWNLOAD=off', (job, name) => {
   expect(jobs[job].steps.find((s) => s.name === name).if).toContain("vars.PRE_DOWNLOAD != 'off'");
