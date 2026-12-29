@@ -97,6 +97,13 @@
     ],
     "subject": "CN=Jan-Tay Duong, L=Remshalden, ST=Baden Würrtemberg, C=DE"
   },
+  "org.kustom.widget": {
+    "seen": "3.82b621115",
+    "sha256": [
+      "62beafc9b4eb12ac6b242b0420f11b4b3c3f7dd3c0eb732e5d791a66776cc274"
+    ],
+    "subject": "CN=Frank Monza, OU=Headquarters, O=Kustom Industries, L=Hill Valley, ST=CA, C=US"
+  },
   "tv.twitch.android.app": {
     "seen": "31.9.0",
     "sha256": [
