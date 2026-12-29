@@ -45,9 +45,11 @@ test('Obtainium keeps distinct package IDs and matches exact release slug bounda
   const table = buildObtainiumTable(config);
   const records = [...table.matchAll(/obtainium:\/\/app\/([^"]+)/g)]
     .map(([, encoded]) => JSON.parse(decodeURIComponent(encoded)));
-  expect(records.map(({ id }) => id)).toEqual([stable, dev]);
+  // Sorted alphabetically by display name: App-dev before App-main.
+  expect(records.map(({ id }) => id)).toEqual([dev, stable]);
   const pattern = buildAdditionalSettings(config.patch_repos[dev].name, true).filterReleaseTitlesByRegEx;
-  expect(JSON.parse(records[1].additionalSettings).filterReleaseTitlesByRegEx).toBe(pattern);
+  const devRecord = records.find(({ id }) => id === dev);
+  expect(JSON.parse(devRecord.additionalSettings).filterReleaseTitlesByRegEx).toBe(pattern);
   expect(table).toContain(`\`${pattern}\``);
   const filter = new RegExp(pattern);
   expect(filter.test('app-dev v1.2.3-v3.0')).toBe(true);
