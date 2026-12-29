@@ -86,13 +86,12 @@ test('formats GitLab and Codeberg release URLs correctly', () => {
 });
 
 // Escapes Markdown formatting, HTML tags, and `@mentions` in the visible link label.
-// Note: `plainMarkdown` runs `@ -> &#64;` before escaping `#`, so the label emits `&\#64;`.
 test('escapes Markdown, HTML, and @mentions in rendered link labels', () => {
   const result = run({
     PATCH_TAG: 'v1.0-**bold**-<x>-@user',
   });
   expect(result.status).toBe(0);
-  expect(result.stdout).toContain('[owner/patches v1.0-bold-&lt;x&gt;-&\\#64;user]');
+  expect(result.stdout).toContain('[owner/patches v1.0-bold-&lt;x&gt;-&#64;user]');
   expect(result.stdout).not.toContain('[owner/patches v1.0-**bold**');
   expect(result.stdout).not.toContain('<x>');
   expect(result.stdout).not.toContain('@user');

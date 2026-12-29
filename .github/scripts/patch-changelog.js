@@ -36,13 +36,15 @@ function plainMarkdown(text) {
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     // Remove bold markers and inline code backticks.
     .replace(/\*\*|`/g, '')
-    // Escape HTML-significant chars and `@` (prevents unintended @mentions).
+    // Escape HTML-significant characters first.
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/@/g, '&#64;')
-    // Escape remaining Markdown formatting characters.
-    .replace(/[\\*_[\]~#]/g, '\\$&');
+    // Escape Markdown formatting characters BEFORE encoding `@` as `&#64;`,
+    // otherwise the `#` inside `&#64;` gets double-escaped into `&\#64;`.
+    .replace(/[\\*_[\]~#]/g, '\\$&')
+    // Encode `@` last to prevent unintended @mentions.
+    .replace(/@/g, '&#64;');
 }
 
 /**
