@@ -286,8 +286,9 @@ jobs:
   # Job 3: build
   # Matrix job (up to 10 apps in parallel). Downloads/restores each app's APK,
   # captures unpinned signer fingerprints (TOFU), patches with morphe-desktop,
-  # retries on a fresh download if a cached APK fails, signs the patched APK
-  # in parallel (using the `signing` environment), and uploads artifacts.
+  # retries on a fresh download if a cached APK fails, strips unused native ABIs
+  # (keep arm64-v8a only) in-place before signing, signs in parallel (using the
+  # `signing` environment), and uploads artifacts.
   #
   # Note: `cf-solver` is started on demand below only when no local/cached APK
   # is available, saving ~30-60s of Docker pull/startup overhead per cache hit.
@@ -333,7 +334,7 @@ jobs:
 
       - name: Verify dependencies
         run: |
-          for tool in curl jq unzip; do
+          for tool in curl jq unzip zip; do
             if ! command -v "$tool" >/dev/null 2>&1; then
               echo "::error::$tool not found"
               exit 1
@@ -422,13 +423,15 @@ jobs:
           RESOLVED_VERSION: ${{ matrix.targetVersion }}
         run: bash scripts/resolve-target-version.sh
 
+      # `-arm64-v1` invalidates any legacy cached universal APKs once so the
+      # downloader pulls a fresh arm64-v8a variant; old entries are auto-pruned.
       - name: Restore APK cache for ${{ matrix.appId }}
         id: cache-apk
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ${{ env.APKS_DIR }}
-          key: apk-${{ matrix.appId }}-${{ steps.targetver.outputs.version }}-none-${{ github.run_id }}
-          restore-keys: apk-${{ matrix.appId }}-${{ steps.targetver.outputs.version }}-
+          key: apk-${{ matrix.appId }}-${{ steps.targetver.outputs.version }}-arm64-v1-${{ github.run_id }}
+          restore-keys: apk-${{ matrix.appId }}-${{ steps.targetver.outputs.version }}-arm64-v1-
 
       - name: Install aapt for APK version validation and signing
         id: aapt
@@ -628,7 +631,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ${{ env.APKS_DIR }}
-          key: apk-${{ matrix.appId }}-${{ steps.targetver.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: apk-${{ matrix.appId }}-${{ steps.targetver.outputs.version }}-arm64-v1-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Fail the build if patching ${{ matrix.name }} failed
         if: ${{ !cancelled() && steps.patch.outcome == 'failure' && steps.retry.outcome != 'success' }}
@@ -637,6 +640,73 @@ jobs:
         run: |
           echo "::error::Patching $APP_NAME failed (see the patch step above)."
           exit 1
+
+      # -----------------------------------------------------------------------
+      # Strip unused native ABIs (keep arm64-v8a only) in-place before signing.
+      # Uses `zip -d` (central-directory delete only, zero recompression) so it
+      # finishes in ~1s and speeds up signing, artifact upload, and release size.
+      # Safeguards:
+      #   - Skips if the APK has no `lib/arm64-v8a/` (prevents breaking arm32-only apps)
+      #   - Skips if no non-arm64 ABIs exist (instant no-op for already-slim APKs)
+      #   - Exits cleanly on `zip -d` code 12 ("nothing to do")
+      # -----------------------------------------------------------------------
+      - name: Strip unused ABIs (keep arm64-v8a) for ${{ matrix.name }}
+        env:
+          OUT_DIR: ${{ env.OUT_DIR }}
+          OUTPUT_APK: ${{ steps.retry.outputs.output || steps.patch.outputs.output }}
+        run: |
+          set -euo pipefail
+
+          APK_PATH="${OUT_DIR}/${OUTPUT_APK}"
+          if [ -z "$OUTPUT_APK" ] || [ ! -s "$APK_PATH" ]; then
+            echo "::warning::No patched APK found at '${APK_PATH}' — skipping ABI strip."
+            exit 0
+          fi
+
+          # Inspect unique ABI directories inside lib/
+          ABIS=$(unzip -Z1 "$APK_PATH" 'lib/*/*' 2>/dev/null \
+            | awk -F'/' 'NF >= 2 { print $2 }' \
+            | sort -u || true)
+
+          if [ -z "$ABIS" ]; then
+            echo "✓ No native lib/ directories found — nothing to strip."
+            exit 0
+          fi
+
+          # Safeguard: only strip if arm64-v8a is confirmed present
+          if ! printf '%s\n' "$ABIS" | grep -qx 'arm64-v8a'; then
+            echo "⚠ arm64-v8a not present (found: $(echo "$ABIS" | tr '\n' ' ')) — skipping strip to avoid breaking app."
+            exit 0
+          fi
+
+          # Build removal list for all other ABIs
+          REMOVE_PATTERNS=()
+          for abi in armeabi armeabi-v7a x86 x86_64 mips mips64; do
+            if printf '%s\n' "$ABIS" | grep -qx "$abi"; then
+              REMOVE_PATTERNS+=("lib/${abi}/*")
+            fi
+          done
+
+          if [ "${#REMOVE_PATTERNS[@]}" -eq 0 ]; then
+            echo "✓ APK is already arm64-v8a only — nothing to strip."
+            exit 0
+          fi
+
+          BEFORE_BYTES=$(stat -c%s "$APK_PATH")
+
+          # Delete unused ABIs in-place without recompressing the archive
+          zip -q -d "$APK_PATH" "${REMOVE_PATTERNS[@]}" || {
+            RC=$?
+            # Exit code 12 means "nothing to do" — safe to ignore
+            [ "$RC" -eq 12 ] || exit "$RC"
+          }
+
+          AFTER_BYTES=$(stat -c%s "$APK_PATH")
+          BEFORE_MB=$(awk -v b="$BEFORE_BYTES" 'BEGIN { printf "%.1f", b / 1048576 }')
+          AFTER_MB=$(awk -v b="$AFTER_BYTES"  'BEGIN { printf "%.1f", b / 1048576 }')
+          SAVED_MB=$(awk -v b="$BEFORE_BYTES" -v a="$AFTER_BYTES" 'BEGIN { printf "%.1f", (b - a) / 1048576 }')
+
+          echo "✓ Stripped ABIs (${REMOVE_PATTERNS[*]}) | ${BEFORE_MB} MB → ${AFTER_MB} MB (saved ${SAVED_MB} MB)"
 
       # Sign the patched APK in parallel right here so create-release only publishes.
       - name: Sign ${{ matrix.name }} APK
