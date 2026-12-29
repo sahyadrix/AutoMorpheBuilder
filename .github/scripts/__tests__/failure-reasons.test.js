@@ -5,10 +5,19 @@ const { downloadReasons, patchFailureAnnotation, parseDownloaderOutput, wrongBui
 describe('downloadReasons', () => {
   test('names each source tried and skips unconfigured ones', () => {
     expect(downloadReasons([
+      '[apkpure-exact] Failed: timed out after 150s',
       '[apkeep] Failed: APKPure does not have com.x@1 - version not available',
       '[apkmirror-api] Failed: APKMIRROR_API_USER and/or APKMIRROR_API_PASS are not set.',
       '[apkmirror] Failed: APKMirror Cloudflare block (HTTP 403)',
-    ].join('\n'))).toEqual(["APKPure doesn't have this version", 'APKMirror blocked the runner (Cloudflare)']);
+      '[uptodown] Failed: Version 1 not found for com.x',
+      '[apkcombo] Failed: APKCombo Cloudflare block (HTTP 403)',
+    ].join('\n'))).toEqual([
+      'APKPure (exact) failed (timed out after 150s)',
+      "APKPure doesn't have this version",
+      'APKMirror blocked the runner (Cloudflare)',
+      'Uptodown failed (Version 1 not found for com.x)',
+      'APKCombo blocked the runner (Cloudflare)',
+    ]);
   });
 
   test("APKPure's real cause wins over its generic rethrow", () => {

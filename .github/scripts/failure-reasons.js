@@ -7,9 +7,12 @@
  */
 
 const SOURCES = [
+  { tag: 'apkpure-exact', name: 'APKPure (exact)' },
   { tag: 'apkeep', name: 'APKPure' },
   { tag: 'apkmirror-api', name: 'APKMirror API' },
   { tag: 'apkmirror', name: 'APKMirror' },
+  { tag: 'uptodown', name: 'Uptodown' },
+  { tag: 'apkcombo', name: 'APKCombo' },
 ];
 
 /** Pure. One short reason per source that was tried, from the downloader's stderr. */
