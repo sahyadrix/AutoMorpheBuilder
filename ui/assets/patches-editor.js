@@ -30,14 +30,25 @@ export class PatchesEditor {
     this.getConfig = options.getConfig || (() => null);
     this.onPinMicrog8 = options.onPinMicrog8 || null;
     this.metaByRepo = {}; // { repo: { tag, patches } }
+    this.mode = 'visual'; // 'visual' | 'raw'
+    this._rawError = '';
     this._collapsed = new Set();
     this._lastValidation = { valid: true, errors: [] };
+    this.render();
+  }
+
+  /** @param {'visual'|'raw'} mode */
+  setMode(mode) {
+    if (mode !== 'visual' && mode !== 'raw') return;
+    this.mode = mode;
+    this._rawError = '';
     this.render();
   }
 
   setData(data, originalJson = null) {
     this.data = JSON.parse(JSON.stringify(data || {}));
     this.originalJson = originalJson !== null ? originalJson : JSON.stringify(data, null, 2) + '\n';
+    this._rawError = '';
     this.render();
     this._validate();
   }
@@ -101,7 +112,15 @@ export class PatchesEditor {
     this.root.innerHTML = '';
     const repos = Object.keys(this.data);
     if (repos.length === 0) {
+      if (this.mode === 'raw') {
+        this._renderRawMode();
+        return;
+      }
       this.root.innerHTML = '<p class="muted">No apps configured. Load a file or fetch from GitHub to begin.</p>';
+      return;
+    }
+    if (this.mode === 'raw') {
+      this._renderRawMode();
       return;
     }
     repos.sort();
@@ -113,6 +132,57 @@ export class PatchesEditor {
       }
     }
     this.root.appendChild(this._renderAddApp());
+  }
+
+  _renderRawMode() {
+    const wrap = document.createElement('div');
+    wrap.className = 'cfg-raw-wrap';
+
+    const head = document.createElement('div');
+    head.className = 'cfg-raw-head';
+    head.innerHTML = `
+      <div>
+        <strong>Raw <code>patches.json</code></strong>
+        <span class="muted small"> · Changes sync live when JSON is valid</span>
+      </div>
+      <button class="btn btn-compact" type="button" data-action="format">Format JSON</button>
+    `;
+    wrap.appendChild(head);
+
+    const errBox = document.createElement('div');
+    errBox.className = 'alert error cfg-raw-err';
+    errBox.hidden = !this._rawError;
+    errBox.textContent = this._rawError;
+    wrap.appendChild(errBox);
+
+    const ta = document.createElement('textarea');
+    ta.className = 'cfg-raw-textarea';
+    ta.spellcheck = false;
+    ta.value = this.getJson(2);
+    ta.addEventListener('input', () => {
+      try {
+        const parsed = JSON.parse(ta.value);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('Top-level patches.json must be a JSON object.');
+        }
+        this.data = parsed;
+        this._rawError = '';
+        errBox.hidden = true;
+        errBox.textContent = '';
+        this._validate();
+        this.onChange();
+      } catch (err) {
+        this._rawError = `Invalid JSON: ${err.message}`;
+        errBox.hidden = false;
+        errBox.textContent = this._rawError;
+      }
+    });
+    head.querySelector('[data-action="format"]').addEventListener('click', () => {
+      if (this._rawError) return;
+      ta.value = this.getJson(2);
+    });
+    wrap.appendChild(ta);
+    this.root.appendChild(wrap);
   }
 
   _appConfigFor(pkg) {

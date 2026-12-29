@@ -117,6 +117,10 @@
         <button class="btn" id="patches-load-sample" type="button">Reload from <code>main</code></button>
         <button class="btn" id="patches-load-meta" type="button" title="Fetch upstream patches-list.json descriptions and conflict metadata (cached 6h)">Refresh patch info</button>
         <button class="btn btn-subtle" id="patches-clear" type="button">Clear</button>
+        <div class="mode-switch" role="group" aria-label="Patches editor mode">
+          <button type="button" class="mode-btn active" id="patches-mode-visual" data-mode="visual">Visual</button>
+          <button type="button" class="mode-btn" id="patches-mode-raw" data-mode="raw">Raw JSON</button>
+        </div>
         <span class="grow"></span>
         <span class="summary-pill" id="patches-summary">Loading…</span>
       </div>

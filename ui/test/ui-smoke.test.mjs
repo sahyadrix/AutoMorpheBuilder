@@ -75,6 +75,8 @@ test('vendored json-editor assets are removed and README lists pages.yml', () =>
   assert.doesNotMatch(html, /json-editor/);
   assert.match(html, /id="config-mode-visual"/);
   assert.match(html, /id="config-mode-raw"/);
+  assert.match(html, /id="patches-mode-visual"/);
+  assert.match(html, /id="patches-mode-raw"/);
 
   const rootReadme = readText('README.md');
   assert.match(rootReadme, /View all 6 workflows/);

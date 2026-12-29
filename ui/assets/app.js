@@ -345,6 +345,17 @@ const patchesEditor = new PatchesEditor($('#patches-editor'), $('#patches-warnin
   },
 });
 
+$('#patches-mode-visual')?.addEventListener('click', () => {
+  $('#patches-mode-visual').classList.add('active');
+  $('#patches-mode-raw').classList.remove('active');
+  patchesEditor.setMode('visual');
+});
+$('#patches-mode-raw')?.addEventListener('click', () => {
+  $('#patches-mode-raw').classList.add('active');
+  $('#patches-mode-visual').classList.remove('active');
+  patchesEditor.setMode('raw');
+});
+
 function updatePatchesSummary() {
   const data = patchesEditor.getData();
   let apps = 0;
