@@ -6,9 +6,12 @@
  * Integration tests for the link-only `patch-changelog.js` CLI script.
  *
  * Verifies that:
- *   1. A run with only the primary repo/tag prints its Markdown release link.
+ *   1. A run with only the primary repo/tag prints its GitHub release link.
  *   2. Extra patch repos from `EXTRA_PATCH_TAGS` are included as links while
  *      duplicate entries for the primary repo are ignored.
+ *   3. GitLab and Codeberg URLs use the correct release-tag path format.
+ *   4. Special Markdown/HTML characters and `@mentions` are escaped safely.
+ *   5. Missing required env vars emit the safe fallback message without failing.
  */
 
 /* ------------------------------------------------------------------ */
@@ -22,17 +25,18 @@ const { spawnSync } = require('node:child_process');
 const script = path.resolve(__dirname, '../patch-changelog.js');
 
 /**
- * Execute `patch-changelog.js` in a child Node process with fixed primary
- * repo/tag env vars and the supplied `EXTRA_PATCH_TAGS` JSON string.
+ * Execute `patch-changelog.js` in a child Node process with the supplied
+ * environment overrides.
  */
-function run(extraTags = '{}') {
+function run(envOverrides = {}) {
   return spawnSync(process.execPath, [script], {
     encoding: 'utf8',
     env: {
       ...process.env,
       PATCH_REPO: 'owner/patches',
       PATCH_TAG: 'v1.2.3',
-      EXTRA_PATCH_TAGS: extraTags,
+      EXTRA_PATCH_TAGS: '{}',
+      ...envOverrides,
     },
   });
 }
@@ -53,10 +57,49 @@ test('outputs link to the built upstream patch tag only', () => {
 
 // Primary + extra repos: keep extra repo links and drop duplicate primary repo entries.
 test('includes links for resolved extra patch tags without duplicating primary repo', () => {
-  const result = run(JSON.stringify({ 'owner/patches': 'v9.9.9', 'extra/repo': 'v9.0.0' }));
+  const result = run({
+    EXTRA_PATCH_TAGS: JSON.stringify({ 'owner/patches': 'v9.9.9', 'extra/repo': 'v9.0.0' }),
+  });
   expect(result.status).toBe(0);
   expect(result.stdout).toContain(
     '[extra/repo v9.0.0](https://github.com/extra/repo/releases/tag/v9.0.0)',
   );
   expect(result.stdout).not.toContain('v9.9.9');
+});
+
+// GitLab and Codeberg hosts use different URL structures for tagged releases.
+test('formats GitLab and Codeberg release URLs correctly', () => {
+  const result = run({
+    PATCH_REPO: 'https://gitlab.com/group/sub/patches',
+    PATCH_TAG: 'v2.0.0',
+    EXTRA_PATCH_TAGS: JSON.stringify({
+      'https://codeberg.org/cb-owner/cb-patches': 'v3.1.0',
+    }),
+  });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain(
+    '(https://gitlab.com/group/sub/patches/-/releases/v2.0.0)',
+  );
+  expect(result.stdout).toContain(
+    '(https://codeberg.org/cb-owner/cb-patches/releases/tag/v3.1.0)',
+  );
+});
+
+// Escapes Markdown formatting, HTML tags, and `@mentions` in labels.
+test('escapes Markdown, HTML, and @mentions in rendered link labels', () => {
+  const result = run({
+    PATCH_TAG: 'v1.0-**bold**-<x>-@user',
+  });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('v1.0-bold-&lt;x&gt;-&#64;user');
+  expect(result.stdout).not.toContain('**bold**');
+  expect(result.stdout).not.toContain('<x>');
+  expect(result.stdout).not.toContain('@user');
+});
+
+// Missing PATCH_REPO or PATCH_TAG prints the fallback notice and exits cleanly.
+test('prints safe fallback message when required env vars are missing', () => {
+  const result = run({ PATCH_REPO: '', PATCH_TAG: '' });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('Upstream release notes unavailable.');
 });
