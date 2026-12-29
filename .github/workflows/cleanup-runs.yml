@@ -1,15 +1,12 @@
 name: Cleanup workflow runs
 
 on:
-  # Trigger immediately after any other workflow completes so MAX_TOTAL_RUNS
-  # is enforced as soon as the repo crosses the cap. Cleanup itself is excluded
-  # to prevent recursive self-triggers.
+  # Trigger immediately after Build Morphe-patched apps completes so MAX_TOTAL_RUNS
+  # is enforced as soon as the repo crosses the cap without duplicate triggers from
+  # CI/CodeQL pushes. Cleanup itself is excluded to prevent recursive self-triggers.
   workflow_run:
     workflows:
       - Build Morphe-patched apps
-      - Update patches.json from upstream repos
-      - CI
-      - CodeQL
     types: [completed]
   # Weekly safety-net sweep on Sunday 21:30 UTC (Monday 03:00 AM IST), safely
   # between the 17:55 UTC and 01:55 UTC build windows.

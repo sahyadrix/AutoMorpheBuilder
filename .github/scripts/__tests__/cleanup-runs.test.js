@@ -79,12 +79,7 @@ function makeRun(overrides) {
 describe('cleanup-runs.yml configuration', () => {
   test('configures workflow_run, schedule, and workflow_dispatch with least-privilege permissions and concurrency', () => {
     expect(workflow.on.workflow_run).toEqual({
-      workflows: [
-        'Build Morphe-patched apps',
-        'Update patches.json from upstream repos',
-        'CI',
-        'CodeQL',
-      ],
+      workflows: ['Build Morphe-patched apps'],
       types: ['completed'],
     });
     expect(workflow.on.workflow_run.workflows).not.toContain('Cleanup workflow runs');
@@ -294,33 +289,61 @@ describe('runCleanup', () => {
     ]);
   });
 
-  test('onlyWhenExceeded skips with 1 API call when completed runs <= maxTotalRuns', async () => {
-    const fetchImpl = jest.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ total_count: 60, workflow_runs: [] }),
-    }));
+  test('onlyWhenExceeded skips other workflows when completed <= maxTotalRuns but self-prunes old cleanup runs', async () => {
+    const calls = [];
+    const fetchImpl = jest.fn(async (url, init) => {
+      calls.push({ url, method: init.method });
+      if (url.includes('status=completed&per_page=1&page=1')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ total_count: 60, workflow_runs: [] }),
+        };
+      }
+      if (url.includes('/workflows/cleanup-runs.yml/runs')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            total_count: 5,
+            workflow_runs: [
+              makeRun({ id: 200, workflow_id: 77, name: 'Cleanup workflow runs', conclusion: 'success', created_at: daysAgo(0) }), // currentRunId (protected)
+              makeRun({ id: 201, workflow_id: 77, name: 'Cleanup workflow runs', conclusion: 'success', created_at: daysAgo(0.1) }), // keep #1
+              makeRun({ id: 202, workflow_id: 77, name: 'Cleanup workflow runs', conclusion: 'success', created_at: daysAgo(0.2) }), // keep #2
+              makeRun({ id: 203, workflow_id: 77, name: 'Cleanup workflow runs', conclusion: 'success', created_at: daysAgo(0.5) }), // delete (3rd success)
+              makeRun({ id: 204, workflow_id: 77, name: 'Cleanup workflow runs', conclusion: 'cancelled', created_at: daysAgo(0.05) }), // delete (cancelled)
+            ],
+          }),
+        };
+      }
+      return { ok: true, status: 204 };
+    });
 
     const result = await runCleanup({
       repo: 'sahyadrix/AutoMorpheBuilder',
       token: 'test-token',
       maxTotalRuns: 60,
       onlyWhenExceeded: true,
+      currentRunId: 200,
       nowMs: NOW_MS,
       fetchImpl,
     });
 
     expect(result.skipped).toBe(true);
-    expect(result.deleted).toEqual([]);
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-    expect(fetchImpl.mock.calls[0][0]).toContain('status=completed&per_page=1&page=1');
+    expect(result.kept).toBe(2);
+    expect(result.deleted.sort((a, b) => a - b)).toEqual([203, 204]);
+    expect(calls.some((c) => c.url.includes('/actions/runs?per_page=100'))).toBe(false);
+    expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.url).sort()).toEqual([
+      'https://api.github.com/repos/sahyadrix/AutoMorpheBuilder/actions/runs/203',
+      'https://api.github.com/repos/sahyadrix/AutoMorpheBuilder/actions/runs/204',
+    ]);
   });
 
   test('onlyWhenExceeded runs full cleanup when completed runs > maxTotalRuns', async () => {
     const calls = [];
     const fetchImpl = jest.fn(async (url, init) => {
       calls.push({ url, method: init.method });
-      if (url.includes('status=completed&per_page=1')) {
+      if (url.includes('status=completed&per_page=1&page=1')) {
         return {
           ok: true,
           status: 200,

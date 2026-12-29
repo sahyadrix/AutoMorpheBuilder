@@ -49,6 +49,9 @@ const DEFAULT_MAX_TOTAL_RUNS = 60;
 /** @constant {number} GitHub Actions REST API page size. */
 const PAGE_SIZE = 100;
 
+/** @constant {string} Workflow filename used to self-prune old cleanup runs. */
+const SELF_WORKFLOW_FILE = 'cleanup-runs.yml';
+
 /**
  * Parse a non-negative integer from an env/input value, falling back when unset
  * or invalid.
@@ -342,6 +345,71 @@ async function deleteWorkflowRun(repo, runId, token, opts = {}) {
 // ---------------------------------------------------------------------------
 
 /**
+ * Fetch completed runs for this cleanup workflow only (1 API call) so
+ * `onlyWhenExceeded` can self-prune excess cleanup rows even while total repo
+ * runs remain `<= MAX_TOTAL_RUNS`.
+ *
+ * @param {string} repo Repository slug (`owner/repo`).
+ * @param {string} token GitHub token with `actions: write` (or `read`).
+ * @param {object} [opts={}]
+ * @param {string} [opts.workflowFile=SELF_WORKFLOW_FILE]
+ * @param {Function} [opts.fetchImpl=fetch]
+ * @returns {Promise<Array<object>>}
+ */
+async function listSelfCompletedRuns(repo, token, opts = {}) {
+  const safeRepo = assertValidRepo(repo);
+  const workflowFile = opts.workflowFile || SELF_WORKFLOW_FILE;
+  const fetchImpl = opts.fetchImpl || fetch;
+  const url = `https://api.github.com/repos/${safeRepo}/actions/workflows/${encodeURIComponent(workflowFile)}/runs?status=completed&per_page=${PAGE_SIZE}&page=1`;
+  const res = await fetchImpl(url, {
+    method: 'GET',
+    headers: githubHeaders(token),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to list cleanup workflow runs (HTTP ${res.status})`);
+  }
+  const body = await res.json();
+  return Array.isArray(body?.workflow_runs) ? body.workflow_runs : [];
+}
+
+/**
+ * Delete (or preview in dry-run mode) each run in `runs`.
+ *
+ * @param {Array<object>} runs
+ * @param {string} repo
+ * @param {string} token
+ * @param {object} [opts={}]
+ * @param {boolean} [opts.dryRun=false]
+ * @param {Function} [opts.fetchImpl=fetch]
+ * @returns {Promise<{ deleted: Array<string|number>, failedDeletes: Array<{ id: string|number, error: string }> }>}
+ */
+async function applyDeletions(runs, repo, token, opts = {}) {
+  const dryRun = Boolean(opts.dryRun);
+  const deleted = [];
+  const failedDeletes = [];
+
+  for (const run of runs) {
+    const label = `run ${run.id} (workflow=${workflowKeyOf(run)}, name="${run.name || ''}", conclusion=${run.conclusion || run.status}, created_at=${run.created_at || ''})`;
+    if (dryRun) {
+      console.log(`[cleanup-runs] [dry-run] Would delete ${label}`);
+      deleted.push(run.id);
+      continue;
+    }
+
+    try {
+      console.log(`[cleanup-runs] Deleting ${label}`);
+      await deleteWorkflowRun(repo, run.id, token, { fetchImpl: opts.fetchImpl });
+      deleted.push(run.id);
+    } catch (err) {
+      console.error(`[cleanup-runs] ${err.message}`);
+      failedDeletes.push({ id: run.id, error: err.message });
+    }
+  }
+
+  return { deleted, failedDeletes };
+}
+
+/**
  * Execute workflow-run cleanup using the provided options or environment vars.
  *
  * @param {object} [opts={}]
@@ -374,20 +442,33 @@ async function runCleanup(opts = {}) {
     ? Boolean(opts.onlyWhenExceeded)
     : parseBoolean(process.env.ONLY_WHEN_EXCEEDED);
 
-  // Fast 1-call gate for workflow_run events: do nothing until completed runs exceed MAX_TOTAL_RUNS.
+  // Fast gate for workflow_run events: leave other workflows untouched until
+  // completed runs > MAX_TOTAL_RUNS, but still self-prune older cleanup runs.
   if (onlyWhenExceeded) {
     const completedCount = await getCompletedRunCount(repo, token, { fetchImpl: opts.fetchImpl });
     if (completedCount <= maxTotalRuns) {
       console.log(
         `[cleanup-runs] Repo=${repo} completed=${completedCount} <= maxTotalRuns=${maxTotalRuns}; `
-        + 'skipping cleanup (onlyWhenExceeded=true)',
+        + 'skipping full cleanup and self-pruning old cleanup runs',
       );
+      const selfRuns = await listSelfCompletedRuns(repo, token, { fetchImpl: opts.fetchImpl });
+      const selfPlan = selectRunsToDelete(selfRuns, {
+        keepSuccess,
+        keepFailedDays,
+        maxTotalRuns,
+        currentRunId,
+        nowMs: opts.nowMs,
+      });
+      const { deleted, failedDeletes } = await applyDeletions(selfPlan.toDelete, repo, token, {
+        dryRun,
+        fetchImpl: opts.fetchImpl,
+      });
       return {
         total: completedCount,
-        active: 0,
-        kept: completedCount,
-        deleted: [],
-        failedDeletes: [],
+        active: selfPlan.skippedActive.length,
+        kept: selfPlan.kept.length,
+        deleted,
+        failedDeletes,
         dryRun,
         skipped: true,
       };
@@ -413,26 +494,10 @@ async function runCleanup(opts = {}) {
     + `(keepSuccess=${keepSuccess}, keepFailedDays=${keepFailedDays}, maxTotalRuns=${maxTotalRuns}, dryRun=${dryRun})`,
   );
 
-  const deleted = [];
-  const failedDeletes = [];
-
-  for (const run of toDelete) {
-    const label = `run ${run.id} (workflow=${workflowKeyOf(run)}, name="${run.name || ''}", conclusion=${run.conclusion || run.status}, created_at=${run.created_at || ''})`;
-    if (dryRun) {
-      console.log(`[cleanup-runs] [dry-run] Would delete ${label}`);
-      deleted.push(run.id);
-      continue;
-    }
-
-    try {
-      console.log(`[cleanup-runs] Deleting ${label}`);
-      await deleteWorkflowRun(repo, run.id, token, { fetchImpl: opts.fetchImpl });
-      deleted.push(run.id);
-    } catch (err) {
-      console.error(`[cleanup-runs] ${err.message}`);
-      failedDeletes.push({ id: run.id, error: err.message });
-    }
-  }
+  const { deleted, failedDeletes } = await applyDeletions(toDelete, repo, token, {
+    dryRun,
+    fetchImpl: opts.fetchImpl,
+  });
 
   return {
     total: allRuns.length,
@@ -470,6 +535,7 @@ module.exports = {
   workflowKeyOf,
   selectRunsToDelete,
   getCompletedRunCount,
+  listSelfCompletedRuns,
   listAllWorkflowRuns,
   deleteWorkflowRun,
   runCleanup,
