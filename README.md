@@ -140,13 +140,16 @@ Signed builds are enforced — missing `KEYSTORE_BASE64` or `KEYSTORE_PASSWORD` 
 ## APK download & signing
 
 ```mermaid
-flowchart LR
-    L[Local APKs] --> G["goopdl<br/>(Google Play)"]
-    G --> E[apkpure-exact]
-    E --> C[URL cache]
-    C --> D["config.json<br/>download_urls"]
-    D --> P["Parallel:<br/>APKMirror API → APKMirror →<br/>APKeep → Uptodown → APKCombo"]
-    P --> F["Sequential &amp;<br/>Playwright fallback"]
+flowchart TB
+    subgraph S1["1 · Fast path"]
+        direction LR
+        L[Local APKs] --> G["goopdl<br/>(Google Play)"] --> E[apkpure-exact] --> C[URL cache]
+    end
+    subgraph S2["2 · Discovery & fallback"]
+        direction LR
+        D["config.json<br/>download_urls"] --> P["Parallel:<br/>API · Mirror · APKeep<br/>Uptodown · APKCombo"] --> F["Sequential &<br/>Playwright fallback"]
+    end
+    S1 --> S2
 ```
 
 <details>

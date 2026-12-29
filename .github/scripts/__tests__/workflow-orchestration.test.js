@@ -54,7 +54,8 @@ test('a default-branch fork publish refreshes the README without making publishi
 
 test('a manual metadata refresh also regenerates Obtainium links', () => {
   const steps = workflow('update-patches.yml').jobs['update-patches'].steps;
-  const refresh = steps.find(step => step.run === 'node scripts/generate-readme-tables.js');
+  const refresh = steps.find(step => step.run === 'node scripts/generate-readme-tables.js --fetch-icons');
+  expect(refresh).toBeDefined();
   expect(refresh.if).toBeUndefined();
 });
 
