@@ -244,25 +244,22 @@ jobs:
           SKIP_LIST: ${{ steps.filter.outputs.skip-list }}
           ANDROID_HOME: /tmp/android-sdk
           ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION }}
+          # Fail fast on hung downloads instead of stalling check-versions for 8 minutes.
+          PRE_DOWNLOAD_TIMEOUT_SECONDS: '120'
         run: bash .github/scripts/pipeline/pre_download_apks.sh
 
-      - name: Upload pre-downloaded APKs
+      # Uploads one artifact per app (`pre-downloaded-<pkg>`) so each parallel build
+      # runner pulls only its own APK instead of the full ~1.5-2 GB combined zip.
+      - name: Upload pre-downloaded APKs (per app)
         if: >-
           steps.filter.outputs.should-build == 'true' &&
           vars.PRE_DOWNLOAD != 'off' &&
           fromJSON(steps.filter.outputs.matrix-include)[2] != null
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
-        with:
-          name: pre-downloaded-apks
-          # APK bundles are already compressed; zlib mostly burns CPU here.
-          compression-level: 0
-          path: |
-            tools/apks/**/*.apk
-            tools/apks/**/*.xapk
-            tools/apks/**/*.apkm
-            tools/apks/**/*.apks
-          retention-days: 1
-          if-no-files-found: ignore
+        env:
+          TOOLS_DIR: tools
+          RESULTS_DIR: ${{ runner.temp }}/download_results
+          RETENTION_DAYS: '1'
+        run: node .github/scripts/pipeline/upload-pre-downloaded-apks.js
 
   # ---------------------------------------------------------------------------
   # Job 2: report-compat-failures
@@ -350,15 +347,15 @@ jobs:
         continue-on-error: true
 
       # Match the 3-app auto-hybrid gate in check-versions so 1-2 app runs skip
-      # downloading an artifact that was never uploaded.
+      # downloading an artifact that was never uploaded. Pulls only this app's APK.
       - name: Restore pre-downloaded APKs from check-versions
         if: >-
           vars.PRE_DOWNLOAD != 'off' &&
           fromJSON(needs.check-versions.outputs.matrix-include)[2] != null
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
-          name: pre-downloaded-apks
-          path: ${{ env.TOOLS_DIR }}/apks
+          name: pre-downloaded-${{ matrix.appId }}
+          path: ${{ env.TOOLS_DIR }}/apks/${{ matrix.appId }}
         continue-on-error: true
 
       - name: Prepare build dirs
@@ -631,7 +628,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ${{ env.APKS_DIR }}
-          key: apk-${{ matrix.appId }}-${{ steps.targetver.outputs.version }}-arm64-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          key: apk-${{ matrix.appId }}-${{ steps.targetver.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Fail the build if patching ${{ matrix.name }} failed
         if: ${{ !cancelled() && steps.patch.outcome == 'failure' && steps.retry.outcome != 'success' }}
