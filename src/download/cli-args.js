@@ -15,13 +15,14 @@
  * Validation contract — modeled after Java/Android conventions so
  * the entrypoint and the test suite catch the same malformed input:
  *   package_id is "com.example.app" — must contain a ".".
- *   version is "X.Y.Z..."           — must start with \d+\.\d+.
+ *   version is "X.Y.Z..."           — must start with \d+\.\d+, or match
+ *                                     Poweramp-style "build-<num>-..." tokens.
  *   output_dir is any non-empty string. (The downloader will fail
  *                                     later if the dir isn't writable.)
  */
 
 const PACKAGE_PATTERN = /\./;
-const VERSION_PATTERN = /^\d+\.\d+/;
+const VERSION_PATTERN = /^(?:\d+\.\d+|build-\d+(?:-[A-Za-z0-9._-]+)?$)/;
 
 const USAGE_ERROR =
   'Usage: unified-downloader.js <package_id> <version> <output_dir>';

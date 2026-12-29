@@ -92,4 +92,10 @@ describe('download/cli-args', () => {
     const result = parseArgs(['com.x', '1.0', './out']);
     expect(result.version).toBe('1.0');
   });
+
+  test('accepts non-semver KWGT and Poweramp Equalizer version tokens', () => {
+    expect(parseArgs(['org.kustom.widget', '3.82b621115', './out']).version).toBe('3.82b621115');
+    expect(parseArgs(['com.maxmpz.equalizer', 'build-1035-bundle-play', './out']).version)
+      .toBe('build-1035-bundle-play');
+  });
 });
