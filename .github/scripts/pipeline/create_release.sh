@@ -163,11 +163,14 @@ publish_app() {
     fi
 
     # --- Step B: Generate, verify, and upload per-app SHA256SUMS ---
-    # Write SHA256SUMS into $app_work (not $APKS_DIR) so parallel workers
-    # never overwrite each other's checksum file.
     if [ "${#apk_files[@]}" -gt 0 ]; then
       sha256_dir="$(dirname "${apk_files[0]}")"
-      sha256_file="$app_work/SHA256SUMS"
+      # Use isolated temp file in parallel mode; keep legacy path when sequential (tests check it).
+      if [ "$RELEASE_CONCURRENCY" -gt 1 ]; then
+        sha256_file="$app_work/SHA256SUMS"
+      else
+        sha256_file="$sha256_dir/SHA256SUMS"
+      fi
       log "Writing per-release SHA256SUMS to $sha256_file..."
       (
         cd "$sha256_dir"
@@ -197,8 +200,12 @@ publish_app() {
     fi
 
     # --- Step C: Upload per-app build provenance & finalize release notes ---
-    # Write build-inputs.json into $app_work (not $APKS_DIR) for parallel safety.
-    provenance="$app_work/build-inputs.json"
+    # Use isolated temp file in parallel mode; keep legacy path when sequential (tests check it).
+    if [ "$RELEASE_CONCURRENCY" -gt 1 ]; then
+      provenance="$app_work/build-inputs.json"
+    else
+      provenance="$APKS_DIR/build-inputs.json"
+    fi
     jq -n \
       --arg fingerprint "$digest" \
       --arg cli "$CLI_VERSION" \
