@@ -789,6 +789,8 @@ jobs:
           CLI_VERSION: ${{ needs.check-versions.outputs.cli-version }}
           REPO_VERSIONS: ${{ needs.check-versions.outputs.repo-versions }}
           PUBLISHED_TAGS_FILE: ${{ runner.temp }}/published-release-tags.txt
+          # Publish up to 4 app releases concurrently (keeps GitHub API rate limits safe).
+          RELEASE_CONCURRENCY: '4'
         run: bash .github/scripts/pipeline/create_release.sh
 
       - name: Record published release tags
