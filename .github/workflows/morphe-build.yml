@@ -885,9 +885,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           node scripts/generate-readme-tables.js
-          if git diff --quiet -- README.md obtainium-export.json; then exit 0; fi
+          git add -A README.md obtainium-export.json assets/badges
+          if git diff --cached --quiet; then exit 0; fi
           git -c user.name='GitHub Actions' -c user.email='actions@github.com' \
-            commit -m 'chore: point Obtainium links at this fork' -- README.md obtainium-export.json
+            commit -m 'chore: point Obtainium links at this fork'
           gh auth setup-git --hostname github.com
           git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
 

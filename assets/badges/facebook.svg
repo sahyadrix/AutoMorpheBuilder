@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="102" height="32" viewBox="0 0 102 32" role="img" aria-label="Facebook">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#191634"/>
+      <stop offset="100%" stop-color="#271949"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#67E8F9" stop-opacity="0.52"/>
+      <stop offset="50%" stop-color="#A78BFA" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#C084FC" stop-opacity="0.52"/>
+    </linearGradient>
+    <clipPath id="ic-facebook"><circle cx="16" cy="16" r="10"/></clipPath>
+  </defs>
+  <rect x="0.75" y="0.75" width="100.5" height="30.5" rx="15.25" fill="url(#bg)" stroke="url(#rim)" stroke-width="1.2"/>
+  <rect x="14" y="1.6" width="74" height="1" rx="0.5" fill="#FFFFFF" fill-opacity="0.14"/>
+  <circle cx="16" cy="16" r="10" fill="#0F172A"/>
+  <image href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAIAAABt+uBvAAAAA3NCSVQICAjb4U/gAAAEAklEQVR4nO2bz2scVRzAP7O/MmlIpcliSDVFiKEeWimlB9FKwYuCiB4EBS+C2JNFLB79B6RQe7AFpUKRKh5ELyJ4EItSKragJhBjkKaJZqNJbRI2aWd3dmc8GT3s7jczefvedvh+WPay+977zme/M/ve9814/vEYpT051wH0OipIQAUJqCABFSSgggRUkIAKElBBAipIQAUJqCABFSSgggRUkEDBdQDbIoJ6BBFsFa88yFHyyHndHbpHBQVNqEP473se9vLiKOVdxOB5VO/wyTK1P6AGhf+9ihSL5M1F0luCgghuwyYHxnntMQ6MMzZCeYhdpRZfvgBAGLGxycoay39zo8KlaT6YgbwxR16PlFyDCNZhiM9e4PHDlO9J39Ub5zhzDb9oJjD3GRRDbQMGuPwWjz5soMOwaaCTLRwLCmL4k/df4dVn3QbSFpeCggjWmDzNwQcdRiHgTFAQw00W3mPsXlchbAs3giJgidlzvW4HVzPp+hqfv8nEmJPBk+FAUNDgmYd47pj9kdPgIoNWeOe4g2HTYVtQEPLyUcbvszxseqxnUJXXe3XK0xKrgoIY+ji03+aYO8VuBtV4+6muD1Iwekx250E1jh3aaR9zi/z4K9PzXJnnp1VuheSgL8dggZF+Dg4zWTF5WLYFTexL3/rqNEfPUq/AABQg/98JcBtWayxscHUZ8vjmqmj2BAUx7GZod8rm737KiQswim938m0xg5o8P5Gy6ZeXOXER38XkwOJFusmRB9K0C+o8fYqco1WbVUH7ymnaXboG/ZS6XJxvh0VBEYMDadp98QP0mw5m21gUFNPvp2l39jsK7up6VjPIb7U50ZnNGoQUHJ1fWJ5Jl5InQljH5C5XcuwuNZLvMDUa4C596P29+WbkOIBeF+Q2fbgLBLlGBQkYnmAEVVhv81klzaZwM4JJgu3X2Ibxjc4qTQoKqnx9kieOGOySvWXi3xJ8/+OveOkjk44Mn2L10Gx/iflmyvBZkbVr0PnvDa9LMiVotQoNw+uSTAla/AuSL/c6kylB1xfB0I1lW2RK0NScCurIhz+roPbUGswuUDJ9QNkRtLQCXTie7Aiar5j/CyNLgmZ/N38BIkuCvp25GwR1+9GSDlycwutC9drouqXI9SVmbtBsVdaIYu4fYc9gsi7DBr/Mke/4O3oea5vQpK8LP4/hZzWCAO60+ewmV87wSMKHDW6tM/wkiPeE5PHT3hbRGcMFM9+HNruDQU5IhJbkPBjF37PDuNKTnYt0l1BBAipIQAUJqCABFSSgggRUkIAKElBBAipIQAUJqCABFSSgggRUkIAKElBBAipIQAUJqCABFSSgggRUkIAKElBBAipIQAUJqCABFSSgggT+AXHG2Lhk98QMAAAAAElFTkSuQmCC" x="6" y="6" width="20" height="20" clip-path="url(#ic-facebook)" preserveAspectRatio="xMidYMid slice"/>
+  <circle cx="16" cy="16" r="10" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="0.75"/>
+  <text x="34" y="20.5" fill="#F8FAFC" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="600">Facebook</text>
+</svg>

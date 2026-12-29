@@ -3,13 +3,13 @@
 /**
  * .github/scripts/__tests__/generate-readme-tables.test.js
  *
- * Unit and CLI integration tests for the README Obtainium table generator.
+ * Unit and CLI integration tests for the README Obtainium section generator.
  *
  * Sections covered:
  *   1. Shared fixtures and URL-decoding helper.
  *   2. Display name helpers (`capitalizeFirst`, `displayNameFor`).
  *   3. Obtainium `additionalSettings` builder (27-field JSON payload).
- *   4. Obtainium redirect URL, table row, and full markdown table builders.
+ *   4. Obtainium redirect URL, escaping/sorting, capsule SVG, and bulk export.
  *   5. README marker splicing and line-diff helpers.
  *   6. End-to-end CLI tests against `scripts/generate-readme-tables.js`.
  */
@@ -24,6 +24,9 @@ const path = require('node:path');
 const {
   escapeHtml,
   escapeShieldsSegment,
+  badgePathFor,
+  buildCapsuleBadgeSvg,
+  obtainiumLogoSlug,
   obtainiumBadgeUrl,
   capitalizeFirst,
   displayNameFor,
@@ -39,6 +42,8 @@ const {
   MARKER_OBTAINIUM_BEGIN,
   MARKER_OBTAINIUM_END,
   OBTAINIUM_BADGE_COLOR,
+  OBTAINIUM_BADGES_DIR,
+  OBTAINIUM_ICONS_DIR,
   OBTAINIUM_EXPORT_FILE,
   REPO_AUTHOR,
 } = require('../generate-readme-tables');
@@ -202,6 +207,10 @@ describe('obtainiumUrlFor', () => {
   });
 });
 
+/* ------------------------------------------------------------------ */
+/* Escaping, sorting, pill badges, and bulk export builders            */
+/* ------------------------------------------------------------------ */
+
 describe('escapeHtml and Shields.io helpers', () => {
   test('escapes HTML special characters in attribute values', () => {
     expect(escapeHtml('Image & Video <Date> "Fixer"')).toBe(
@@ -213,9 +222,19 @@ describe('escapeHtml and Shields.io helpers', () => {
     expect(escapeShieldsSegment('Foo-Bar_Baz & More')).toBe('Foo--Bar__Baz%20%26%20More');
   });
 
-  test('builds purple for-the-badge Shields.io URLs', () => {
-    expect(obtainiumBadgeUrl('YouTube Music')).toBe(
-      `https://img.shields.io/badge/YouTube%20Music-${OBTAINIUM_BADGE_COLOR}?style=for-the-badge&logo=android&logoColor=white`,
+  test('resolves verified Simple Icons slugs with android fallback', () => {
+    expect(obtainiumLogoSlug('youtube')).toBe('youtube');
+    expect(obtainiumLogoSlug('ytmusic')).toBe('youtubemusic');
+    expect(obtainiumLogoSlug('gphotos')).toBe('googlephotos');
+    expect(obtainiumLogoSlug('unknown-app')).toBe('android');
+  });
+
+  test('builds purple for-the-badge Shields.io URLs with app logo', () => {
+    expect(obtainiumBadgeUrl('YouTube Music', 'ytmusic')).toBe(
+      `https://img.shields.io/badge/YouTube%20Music-${OBTAINIUM_BADGE_COLOR}?style=for-the-badge&logo=youtubemusic&logoColor=white`,
+    );
+    expect(obtainiumBadgeUrl('Action Notch', 'action-notch')).toBe(
+      `https://img.shields.io/badge/Action%20Notch-${OBTAINIUM_BADGE_COLOR}?style=for-the-badge&logo=android&logoColor=white`,
     );
   });
 
@@ -230,16 +249,16 @@ describe('escapeHtml and Shields.io helpers', () => {
 });
 
 describe('obtainiumBadgeLink', () => {
-  test('formats compact pill badge link with escaped alt text and author', () => {
+  test('formats compact capsule SVG badge link with escaped alt text and author', () => {
     const entry = SAMPLE_CONFIG.patch_repos['com.google.android.youtube'];
     const html = obtainiumBadgeLink('com.google.android.youtube', entry);
-    expect(html).toContain(obtainiumBadgeUrl('YouTube'));
+    expect(html).toContain(`src="${badgePathFor('youtube')}"`);
     expect(html).toContain('alt="Add YouTube to Obtainium"');
-    expect(html).toContain('height="28"');
+    expect(html).toContain('height="32"');
     expect(html).toContain(encodeURIComponent(REPO_AUTHOR));
   });
 
-  test('every sample badge link sets matching appName, apkFilterRegEx, and pill badge', () => {
+  test('every sample badge link sets matching appName, apkFilterRegEx, and local SVG path', () => {
     for (const [pkgId, entry] of Object.entries(SAMPLE_CONFIG.patch_repos)) {
       const html = obtainiumBadgeLink(pkgId, entry);
       const hrefMatch = html.match(/href="([^"]+)"/);
@@ -249,8 +268,27 @@ describe('obtainiumBadgeLink', () => {
       expect(outer.id).toBe(pkgId);
       expect(settings.appName).toBe(displayNameFor(entry));
       expect(settings.apkFilterRegEx).toBe(`^${entry.name}-v.*\\.apk$`);
-      expect(html).toContain(obtainiumBadgeUrl(displayNameFor(entry)));
+      expect(html).toContain(`src="${badgePathFor(entry.name)}"`);
     }
+  });
+});
+
+describe('buildCapsuleBadgeSvg', () => {
+  test('renders rounded capsule SVG with embedded raster icon when cached', () => {
+    const svg = buildCapsuleBadgeSvg('YouTube', 'youtube', {
+      mimeType: 'image/png',
+      buffer: Buffer.from([137, 80, 78, 71]),
+    });
+    expect(svg).toContain('rx="15.25"');
+    expect(svg).toContain('href="data:image/png;base64,');
+    expect(svg).toContain('>YouTube</text>');
+  });
+
+  test('falls back offline to Simple Icons or android vector and escapes HTML', () => {
+    const ytSvg = buildCapsuleBadgeSvg('Image & Video Date Fixer', 'image-date-fixer', null);
+    expect(ytSvg).toContain('Image &amp; Video Date Fixer');
+    expect(ytSvg).toContain('<path ');
+    expect(ytSvg).not.toContain('data:image/');
   });
 });
 
@@ -363,16 +401,25 @@ describe('CLI integration --check mode', () => {
     );
 
     try {
-      // Copy only the minimal files the CLI script reads into the temp workspace.
+      // Copy minimal files plus cached icons/badges into the temp workspace.
       for (const file of [
         'config.json',
         'README.md',
         'scripts/generate-readme-tables.js',
         '.github/scripts/generate-readme-tables.js',
+        '.github/scripts/fetch-app-icons.js',
       ]) {
         const destination = path.join(root, file);
         fs.mkdirSync(path.dirname(destination), { recursive: true });
         fs.copyFileSync(path.join(repoRoot, file), destination);
+      }
+      const srcIcons = path.join(repoRoot, OBTAINIUM_ICONS_DIR);
+      if (fs.existsSync(srcIcons)) {
+        fs.cpSync(srcIcons, path.join(root, OBTAINIUM_ICONS_DIR), { recursive: true });
+      }
+      const srcBadges = path.join(repoRoot, OBTAINIUM_BADGES_DIR);
+      if (fs.existsSync(srcBadges)) {
+        fs.cpSync(srcBadges, path.join(root, OBTAINIUM_BADGES_DIR), { recursive: true });
       }
 
       // Regenerate README and export JSON for a fake fork owner/repo name.

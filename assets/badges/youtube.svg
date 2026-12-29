@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="97" height="32" viewBox="0 0 97 32" role="img" aria-label="YouTube">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#191634"/>
+      <stop offset="100%" stop-color="#271949"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#67E8F9" stop-opacity="0.52"/>
+      <stop offset="50%" stop-color="#A78BFA" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#C084FC" stop-opacity="0.52"/>
+    </linearGradient>
+    <clipPath id="ic-youtube"><circle cx="16" cy="16" r="10"/></clipPath>
+  </defs>
+  <rect x="0.75" y="0.75" width="95.5" height="30.5" rx="15.25" fill="url(#bg)" stroke="url(#rim)" stroke-width="1.2"/>
+  <rect x="14" y="1.6" width="69" height="1" rx="0.5" fill="#FFFFFF" fill-opacity="0.14"/>
+  <circle cx="16" cy="16" r="10" fill="#0F172A"/>
+  <image href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAIAAABt+uBvAAAAA3NCSVQICAjb4U/gAAAFWUlEQVR4nO2bX2xTVRzHP+vabYx269quwGSAjgUFHX/mnxhjhiKOLAZQnwgv8mDAmPhg9MFojImJL/hkVOSJJ4wvBpAwsozwR+MfZspgE0XYkoW/W2m30f2ha9fVBxgZhO3sd3tu15rzeVhusvM9595Pzr2n95xzC9LpNIbpccz1CeQ6RpACI0iBEaTACFJgBCkwghQYQQqMIAVGkAIjSIERpMAIUmAEKTCCFBhBCowgBUaQAiNIgRGkwAhSYAQpMIIUGEEKnNpquh0n0s/wEOEoY3F6IwwPM57gapi+fmJDjI8xMExbhORViMGAsAEvVOCs4vlKyt24ivB4WOBjcRBnER43CwIUlxD04/YQ8DGvRMtlFWS6snr8Fw618NV+6Ln/H2UwD5xQDC5wgAMKphwU3DuHGRtITzlIwwRMTDlIwhiMw22I3R9cxnvb2dLIyy9mcn0ZCAqd4+k1ANSABwozOQ8bSMEQdAP82T55qmKsCvrpKFuaYLXOm9QuUnCWA0fY2mQhbElQeyfr6qDeQntzR4izf7F6lTQmF5QGhx+q86HvTCUJo6QvSWPyYf7n36A/3+wALujidEgakws60gqPiVM5wRKOnZJm5LdYwRLw596YNRuSUEr6d1FG2INuDcGV/LQDuOAPRuOijFBQ+KasfA5yU3YJQkHRqKx8DtJnq6BrfVrvr27o11fb7OgNi4oLBQ3FoFwWmZZuDu7nk7chBLLnQgZ4id0SBYSCeq6BRxaZlkEWBfn8Iy5c4tnlEIKUpppnoIye66KAUFD/ABTJIjMwMQGwYjmnD9J6Es7CBW2VP5wiIrLHqAVB9ozxrzSQSLLnawjBoC1NADhtvsWaL+rsQQ/gcrLrLcIRdr4OIRizow1OyF7HhIIGzts+S1vp57vddPxNdQBCMKG19kJ6zosC0qvty9I09lNPcPkEh1ugHa7oq9cBV6UBKTPPkGrltVeJj7H7UwjBkI4axSef86saxUV88C7XbrBtA4QgmeX2c17QHaoW8v23nOnghZosO8oTQXNHngi63su2d1hXx6/d4MpmyzkvaCzBl9/wyCJ+OA71WbaDpanldPYGssMtbN4EQX0rKOIlHGkPWqT7l9s0dP5D1Xo2b4K1UK2v3glYKgoIBQVX2f7OfTPKrg+pW8mNKNTrfgikWL5SFBA231hr4yibHGfPPoIB9h6Aeii2oY0EDbWigPAZVFEB47LILDl2io3rwW3zgm0Kd5koIOxBvgqdPcjhAPi3i+e2snE9rIEV2ip/OAkqfaKAUNCyKk3vRICXG2E+/oLHa2nrgvqsrCbFWFolCghvMXcZyCacpqeGrdvBl91NEIOUe0UBoaDFC7WOYjX6qpo1CytFxYW3mN8vK5+DBG0VVBmQlc9BKmWCLGxeqIZAfi7PZ2HzAvD+Dn0DWZYZ5LM3pRm5oM2Nd3dG5h+X2fSSNGNpj2LBEqjI/sxDZiThNumL0pilV8H2ZuiwEpxLOjh30ELMkqA1T3LoaLZW0zMnBSEONVMne4+/g5aN5LUwP/fGtRSMwCWAtjM8s9ZaLRl/itB6kh+PsHcfPLApwAslk58iOCe/QLj3NYKuTxHGIT7594F3ID87d/BGExsaKLQ+qZSxoHuMjBLpJxYjOkB8lN4oIyMk4lwJExm8+zFLOEbnIPEuSMi3TlVAKUWPss5HwE1hMeVlBLxUB3EV43azwEdJKQEfHg8BH/NLtVyWPkH/U3J+VWOuMYIUGEEKjCAFRpACI0iBEaTACFJgBCkwghQYQQqMIAVGkAIjSIERpMAIUmAEKTCCFBhBCowgBUaQAiNIgRGkwAhS8B+jKml+sQR/9wAAAABJRU5ErkJggg==" x="6" y="6" width="20" height="20" clip-path="url(#ic-youtube)" preserveAspectRatio="xMidYMid slice"/>
+  <circle cx="16" cy="16" r="10" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="0.75"/>
+  <text x="34" y="20.5" fill="#F8FAFC" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="600">YouTube</text>
+</svg>

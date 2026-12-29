@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="117" height="32" viewBox="0 0 117 32" role="img" aria-label="TradingView">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#191634"/>
+      <stop offset="100%" stop-color="#271949"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#67E8F9" stop-opacity="0.52"/>
+      <stop offset="50%" stop-color="#A78BFA" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#C084FC" stop-opacity="0.52"/>
+    </linearGradient>
+    <clipPath id="ic-tradingview"><circle cx="16" cy="16" r="10"/></clipPath>
+  </defs>
+  <rect x="0.75" y="0.75" width="115.5" height="30.5" rx="15.25" fill="url(#bg)" stroke="url(#rim)" stroke-width="1.2"/>
+  <rect x="14" y="1.6" width="89" height="1" rx="0.5" fill="#FFFFFF" fill-opacity="0.14"/>
+  <circle cx="16" cy="16" r="10" fill="#0F172A"/>
+  <image href="data:image/png;base64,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" x="6" y="6" width="20" height="20" clip-path="url(#ic-tradingview)" preserveAspectRatio="xMidYMid slice"/>
+  <circle cx="16" cy="16" r="10" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="0.75"/>
+  <text x="34" y="20.5" fill="#F8FAFC" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="600">TradingView</text>
+</svg>

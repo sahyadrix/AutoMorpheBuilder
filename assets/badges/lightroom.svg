@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="104" height="32" viewBox="0 0 104 32" role="img" aria-label="Lightroom">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#191634"/>
+      <stop offset="100%" stop-color="#271949"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#67E8F9" stop-opacity="0.52"/>
+      <stop offset="50%" stop-color="#A78BFA" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#C084FC" stop-opacity="0.52"/>
+    </linearGradient>
+    <clipPath id="ic-lightroom"><circle cx="16" cy="16" r="10"/></clipPath>
+  </defs>
+  <rect x="0.75" y="0.75" width="102.5" height="30.5" rx="15.25" fill="url(#bg)" stroke="url(#rim)" stroke-width="1.2"/>
+  <rect x="14" y="1.6" width="76" height="1" rx="0.5" fill="#FFFFFF" fill-opacity="0.14"/>
+  <circle cx="16" cy="16" r="10" fill="#0F172A"/>
+  <image href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAABHNCSVQICAgIfAhkiAAABVVJREFUeJztnctvE0ccxz+zdmzyIAUSp4WQDQfSoqJKVCgbDoWiCqVS2yMnVB6VWtoTN/gHeqOHqn9AQeqVQy+9VBz6AKmxq0qt1FJFPFoWjAqxeJgQO3G808PGSpynTdb+mcx8Llnvzs5+s599eMezu4p6cb1eUKOgh4EhoBfQddezMVDABHADxRiay/iZh/VWUBuDI6fR+iywu76MxjEO6jx++kIthdcW4HrHgItAYp3BTKMInMDPXFqt0MoCdh1oIwh+Bg5EHMw0rpJMHOL61WUP08sLcL1+4CaQbGAwkyiAGsRPTyyesFRAuPLvNiOVgaTwM7mFI5yqybv2txFu+ZbGcJt971Rt9NUCgtgV7GGnkXTwcPKnhSPmBbjeh8BIsxMZyEFc72jlw8I94KJAGFP5pjIQCnBHPgPiUmkMpJ3BkVMwvweclctiKJpzAArX6wPuC8cxFLXVAUalYxjMEQcYlk5hLnrEAV6TjmEwQw5he75Fhj4H2CSdwmCUs3YZSyOxAoSxAoSxAoSxAoSJvgFupgj/jdc3z8uvQrI98igvAtEKmCmy+Y3DpD79Cl2erWkW5cTJpb8l//sPRkqIVkBhko7tQ2zddxhd2/pHxWDqzl/kf/nOCogCrcvoMuhyjTOocB5TsSdhYawAYawAYawAYawAYWxPiMVoDTqAIAiH0YACpcCJgRPtNmu2gNkSTD6G/G0gmB/ft5dYqh8n2YlyYqA15ak85exNyN8Ky7TvhNSOdUcwT8B0Ae6PAzPE9hyhd/RjOgdeJ9kzQLy7l9imTlQsjtPGkvt+ghLo2RlK+RyPr/1I9utzkOpfVxxzBOTuwdRd2t86ySuffEnXrjdp27ItnDZ3pNGVFa4hmFm+GtWWIJnaQfeQR7aQBayAtXmSY/vxz+nZ/x7J3r7wSj2g5uaSKiqygmiu3je+AB3A00fsePcUurTyli2FGV9DgxJ6dsEhpoUwQ0ALYwUIYwUIs/FPws/L3MXvcveRKgUqoi5VVsByKAiKzyg++JdSPkfp2SPKhacoFSPeuYX45m0E05NA97oXZQUsRkEwPcUfJ7vmx8V6IJEMv0ZNPwOdB14Cd8+6F2cFrIbrNXwR9iQsjBUgjBUgjBUgjBUgjBUgjBUgjBUgjBUgjBUgjBUgTGu0BWkNpRmo8aaOmoi1xr+2Fi2SUkGiA2Jt0dTmxNGzxbAnW4sjLkDPQv/7Z+j/4ExkdSoFvx1VMND6zyERFwBhz5FIeYHObC9Q1I2JFSCMFSCMFSCMFSCMFSCMFSBM9NcBygmfwyWpdsmyHXBqf1+Livg+sNWIVkBiE6V8jkL2H3S5FGnVtTPXpzCxff5zdw+FezcgqNx0t/r8QanQ4IwLl+Z6fwJ7I6uxMAkT1yKr7rkZGJ7r3EnY2Hfn1/rmb0KnLGAs+kNQe1ezwteOUq2XaQ57EhbGChDGChDGChDGChDGChDGChDGIXzppEUG7QC5NYtZGsUDB6jzMbeWCLnugKqzkcQSHSrtAN9LxzCYy074jlt1SzqJeai/8dNPKl9DvxDNYiKK8+GfCq5XokV6yhlAAT/TAdUXYh8JhTGRE5WB6p9JXW8M+07hRnMFP3Oo8qG6KcJxDgLTzU5kEFNs63p74YilHQVcrx+426xEhpHCz1S1PCxtjPMzWWAndk+IkgKoJSsfVmoN9TNZHGczMNboZAZwhWSiEz+9bJvb2n2VXO8Y4fvmExEH2+gUgRP4mUurFaq1sxgMjpxG67PA7nUG2+CoceA8fvpCTaXrrt/1ekGNgh4Ghghfh9uCj0RtCgqYAG6gGENzGT/zsJ4K/getyUP1KY06sQAAAABJRU5ErkJggg==" x="6" y="6" width="20" height="20" clip-path="url(#ic-lightroom)" preserveAspectRatio="xMidYMid slice"/>
+  <circle cx="16" cy="16" r="10" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="0.75"/>
+  <text x="34" y="20.5" fill="#F8FAFC" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="600">Lightroom</text>
+</svg>

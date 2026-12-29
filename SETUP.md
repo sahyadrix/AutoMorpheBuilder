@@ -124,10 +124,10 @@ GitHub keeps the [two newest builds per app by default](docs/release-process.md#
 [Obtainium](https://github.com/ImranR98/Obtainium#installation) is an Android app that checks your fork for newer APKs. Install it on your phone, then add each app you want to track once it has a release in your fork.
 
 1. Open your fork's **Code** tab and scroll to **Releases & Obtainium**. After a build publishes from your fork's default branch, GitHub updates the README buttons to point to your fork.
-2. Check the `owner/repository` name next to **Browse published releases**. If it matches your fork, tap an app's Obtainium pill badge to add it individually — or download [`obtainium-export.json`](obtainium-export.json) and import every app at once via **Obtainium → Import/Export → Obtainium Import**.
+2. Check the `owner/repository` name next to **Browse published releases**. If it matches your fork, tap an app's rounded Obtainium capsule pill to add it individually — or download [`obtainium-export.json`](obtainium-export.json) and import every app at once via **Obtainium → Import/Export → Obtainium Import**.
 3. If the README still names the original repository, don't use those buttons or export file. On Android, open **Obtainium → Add app** and paste your fork's repository URL, for example `https://github.com/YOUR-USERNAME/AutoMorpheBuilder`. Expand **Manual setup: Release Tag Filters** in the README and copy the filter for each app (`^youtube[ -]v[0-9]` for YouTube, `^ytmusic[ -]v[0-9]` for YouTube Music), then tap **Add**. Repeat for each app.
 
-You can refresh the buttons without building another APK: in your fork, go to **Actions → Update patches.json from upstream repos → Run workflow**, select your default branch, and run it. If GitHub blocks automated README commits, the manual Obtainium setup still works.
+You can refresh the capsule badges, icons, and bulk export without building another APK: in your fork, go to **Actions → Update patches.json from upstream repos → Run workflow**, select your default branch, and run it. To override any app's icon manually, place your image at `assets/icons/<name>.png` (the cache is checked before fetching from Google Play). If GitHub blocks automated README commits, the manual Obtainium setup still works.
 
 ## 8. Customize your fork
 

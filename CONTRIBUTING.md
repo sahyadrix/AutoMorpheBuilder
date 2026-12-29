@@ -18,7 +18,7 @@ This is a config-only change:
 
 1. Add an entry to `config.json` `patch_repos` with `name`, `repo`, `branch`, and (recommended) `apkmirror_path` (APKMirror URL slug).
 2. (Optional) Set `pin_version` to lock the build to a specific APK version, or `pin_patch_tag` to lock the patches release.
-3. Trigger `.github/workflows/update-patches.yml` manually to populate `patches.json` from the upstream repo.
+3. Push `config.json` to `main`/`dev` (or trigger `.github/workflows/update-patches.yml` manually) to populate `patches.json`, fetch the app's official icon from Google Play (`source_package || packageId`) into `assets/icons/`, generate its capsule pill (`assets/badges/<name>.svg`), and update `README.md` + `obtainium-export.json`. To override an icon manually, save it at `assets/icons/<name>.png`; run `node scripts/generate-readme-tables.js --refresh-icons` to force re-fetching all icons from Google Play.
 4. Edit `patches.json` to enable/disable specific patches.
 5. (Recommended) Add the developer's signing-certificate SHA-256 to `.github/scripts/apk-signers.json`. It's under "APK certificate fingerprints" on any APKMirror download page for the app. Apps not listed build without the check, and the build log and job summary print the APK's signer as an entry ready to paste: compare its digest with APKMirror's before adding it.
 6. Push — the next scheduled or manual build picks up the app via the dynamic matrix.

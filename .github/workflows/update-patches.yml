@@ -49,8 +49,8 @@ jobs:
           PATCHES_FILE: patches.json
         run: bash scripts/sync-patches.sh
 
-      - name: Regenerate README links for this repository
-        run: node scripts/generate-readme-tables.js
+      - name: Regenerate README links, Obtainium export, and capsule pill badges
+        run: node scripts/generate-readme-tables.js --fetch-icons
 
       - name: Commit if changed
         run: |
@@ -60,18 +60,23 @@ jobs:
           echo "::add-mask::${GH_TOKEN}"
           git config user.name "GitHub Actions"
           git config user.email "actions@github.com"
-          git add patches.json README.md obtainium-export.json
+          git add -A patches.json README.md obtainium-export.json assets/icons assets/badges
           if git diff --cached --quiet; then
             echo "::notice::No file changes; nothing to commit."
             exit 0
           fi
-          if (git diff --cached --name-only | grep -qx README.md \
-              || git diff --cached --name-only | grep -qx obtainium-export.json) \
-              && git diff --cached --name-only | grep -qx patches.json; then
-            COMMIT_MSG="chore: sync patches and Obtainium links from config.json"
-          elif git diff --cached --name-only | grep -qx README.md \
-              || git diff --cached --name-only | grep -qx obtainium-export.json; then
-            COMMIT_MSG="chore: regenerate Obtainium links from config.json"
+          HAS_PATCHES=false
+          HAS_META=false
+          if git diff --cached --name-only | grep -qx patches.json; then
+            HAS_PATCHES=true
+          fi
+          if git diff --cached --name-only | grep -qE '^(README\.md|obtainium-export\.json|assets/(icons|badges)/)'; then
+            HAS_META=true
+          fi
+          if [ "$HAS_PATCHES" = true ] && [ "$HAS_META" = true ]; then
+            COMMIT_MSG="chore: sync patches and Obtainium badges from config.json"
+          elif [ "$HAS_META" = true ]; then
+            COMMIT_MSG="chore: regenerate Obtainium badges and icons from config.json"
           else
             COMMIT_MSG="chore: sync patches from upstream repos"
           fi
