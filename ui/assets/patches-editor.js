@@ -26,6 +26,7 @@ export class PatchesEditor {
     this.getConfig = options.getConfig || (() => null);
     this.onPinMicrog8 = options.onPinMicrog8 || null;
     this.metaByRepo = {}; // { repo: { tag, patches } }
+    this._collapsed = new Set();
     this._lastValidation = { valid: true, errors: [] };
     this.render();
   }
@@ -116,8 +117,10 @@ export class PatchesEditor {
   }
 
   _renderApp(repo, pkg, patches) {
+    const cardKey = `${repo}\u0000${pkg}`;
     const card = document.createElement('div');
     card.className = 'patches-app';
+    if (this._collapsed.has(cardKey)) card.classList.add('collapsed');
     card.dataset.repo = repo;
     card.dataset.pkg = pkg;
 
@@ -132,19 +135,34 @@ export class PatchesEditor {
     // ── head ──
     const head = document.createElement('div');
     head.className = 'patches-app-head';
+    head.setAttribute('role', 'button');
+    head.setAttribute('tabindex', '0');
+    head.setAttribute('aria-expanded', card.classList.contains('collapsed') ? 'false' : 'true');
     head.innerHTML = `
-      <span class="chevron">▼</span>
-      <div style="flex:1; min-width:0;">
+      <span class="chevron" aria-hidden="true">▼</span>
+      <div class="patches-app-title-wrap">
         <div class="title">${escapeHtml(displayTitle)}${cloneBadge}${tagBadge}</div>
         <div class="subtitle">${escapeHtml(pkg)} · ${escapeHtml(repo)}</div>
       </div>
-      <span class="counts">
-        <span class="off">${offCount}</span> off / ${total} total
+      <span class="counts ${offCount > 0 ? 'counts-has-off' : 'counts-all-on'}">
+        <span class="off">${offCount}</span> off / ${total}
       </span>
     `;
+    const toggleCollapse = () => {
+      const collapsed = card.classList.toggle('collapsed');
+      if (collapsed) this._collapsed.add(cardKey);
+      else this._collapsed.delete(cardKey);
+      head.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    };
     head.addEventListener('click', (e) => {
       if (e.target.closest('button')) return;
-      card.classList.toggle('collapsed');
+      toggleCollapse();
+    });
+    head.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleCollapse();
+      }
     });
     card.appendChild(head);
 
@@ -193,6 +211,7 @@ export class PatchesEditor {
       for (const [, el] of patchEls) {
         const cb = el.querySelector('input');
         if (cb) cb.checked = true;
+        el.classList.remove('disabled-patch');
       }
       afterChange();
     });
@@ -201,6 +220,7 @@ export class PatchesEditor {
       for (const [, el] of patchEls) {
         const cb = el.querySelector('input');
         if (cb) cb.checked = false;
+        el.classList.add('disabled-patch');
       }
       afterChange();
     });
@@ -290,7 +310,7 @@ export class PatchesEditor {
       const pMeta = meta?.patches?.[name] || null;
       const id = `cb-${cssId(repo)}-${cssId(pkg)}-${cssId(name)}`;
       const label = document.createElement('label');
-      label.className = 'patch-item';
+      label.className = `patch-item${patches[name] ? '' : ' disabled-patch'}`;
       label.dataset.name = name;
 
       const cb = document.createElement('input');
@@ -299,6 +319,7 @@ export class PatchesEditor {
       cb.checked = Boolean(patches[name]);
       cb.addEventListener('change', () => {
         patches[name] = cb.checked;
+        label.classList.toggle('disabled-patch', !cb.checked);
         onToggle();
       });
 
@@ -377,7 +398,8 @@ export class PatchesEditor {
     const total = Object.keys(patches).length;
     const offCount = Object.values(patches).filter((v) => v === false).length;
     const counts = card.querySelector('.counts');
-    counts.innerHTML = `<span class="off">${offCount}</span> off / ${total} total`;
+    counts.className = `counts ${offCount > 0 ? 'counts-has-off' : 'counts-all-on'}`;
+    counts.innerHTML = `<span class="off">${offCount}</span> off / ${total}`;
   }
 
   _validate() {

@@ -147,6 +147,10 @@ export async function ghFetch(path, token, init = {}) {
 // 3. Atomic Dual-File Commit & Pull Request Helpers
 // ---------------------------------------------------------------------------
 
+function encodeBranchPath(branch) {
+  return String(branch || '').split('/').map(encodeURIComponent).join('/');
+}
+
 /**
  * Create a single atomic commit containing all provided files directly on
  * `branch` using the Git Data API (1 CI run, 1 CodeQL run, zero partial state).
@@ -169,9 +173,10 @@ export async function commitFiles({ repo, branch, token, files, message }) {
     const meta = await ghFetch(`/repos/${repo}`, token);
     targetBranch = meta.default_branch;
   }
+  const branchRef = encodeBranchPath(targetBranch);
 
   // 1. Resolve current branch tip and its base tree.
-  const refData = await ghFetch(`/repos/${repo}/git/ref/heads/${targetBranch}`, token);
+  const refData = await ghFetch(`/repos/${repo}/git/ref/heads/${branchRef}`, token);
   const parentSha = refData.object.sha;
   const parentCommit = await ghFetch(`/repos/${repo}/git/commits/${parentSha}`, token);
 
@@ -205,7 +210,7 @@ export async function commitFiles({ repo, branch, token, files, message }) {
   });
 
   // 4. Fast-forward the target branch ref (never force-push).
-  await ghFetch(`/repos/${repo}/git/refs/heads/${targetBranch}`, token, {
+  await ghFetch(`/repos/${repo}/git/refs/heads/${branchRef}`, token, {
     method: 'PATCH',
     headers,
     body: JSON.stringify({ sha: commit.sha, force: false }),
@@ -233,11 +238,13 @@ export async function pushAsPR({ repo, branch, baseBranch, token, files, title, 
     base = meta.default_branch;
   }
 
-  const baseRef = await ghFetch(`/repos/${repo}/git/ref/heads/${base}`, token);
+  const baseRefPath = encodeBranchPath(base);
+  const branchRefPath = encodeBranchPath(branch);
+  const baseRef = await ghFetch(`/repos/${repo}/git/ref/heads/${baseRefPath}`, token);
   const refSha = baseRef.object.sha;
 
   try {
-    await ghFetch(`/repos/${repo}/git/refs/heads/${branch}`, token);
+    await ghFetch(`/repos/${repo}/git/refs/heads/${branchRefPath}`, token);
   } catch {
     await ghFetch(`/repos/${repo}/git/refs`, token, {
       method: 'POST',
@@ -274,7 +281,7 @@ export async function pushAsPR({ repo, branch, baseBranch, token, files, title, 
     }),
   });
 
-  await ghFetch(`/repos/${repo}/git/refs/heads/${branch}`, token, {
+  await ghFetch(`/repos/${repo}/git/refs/heads/${branchRefPath}`, token, {
     method: 'PATCH',
     headers,
     body: JSON.stringify({ sha: commit.sha, force: true }),

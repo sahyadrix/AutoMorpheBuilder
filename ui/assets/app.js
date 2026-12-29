@@ -12,6 +12,8 @@
  *   - Zero-backend fine-grained PAT sign-in + single atomic dual-file commit
  *     (`config.json` + `patches.json` together) + optional `morphe-build.yml`
  *     dispatch.
+ *   - Live unsaved-changes tracking across header Commit button, tab dots,
+ *     and floating Atomic Commit Dock.
  */
 
 import { PatchesEditor } from './patches-editor.js';
@@ -37,6 +39,10 @@ const DEFAULT_REPO = 'sahyadrix/AutoMorpheBuilder';
 const DEFAULT_BRANCH = 'main';
 
 const $ = (sel) => document.querySelector(sel);
+
+function activeTabName() {
+  return document.querySelector('.tab.active')?.dataset.tab || 'patches';
+}
 
 // Tabs
 document.querySelectorAll('.tab').forEach((tabBtn) => {
@@ -166,11 +172,66 @@ function showAlert(container, kind, msg, items = null) {
 function clearAlert(container) { container.innerHTML = ''; }
 
 function activeRepo() {
-  return ($('#config-repo')?.value || DEFAULT_REPO).trim() || DEFAULT_REPO;
+  const tab = activeTabName();
+  const preferred = tab === 'patches' ? $('#patches-repo')?.value : $('#config-repo')?.value;
+  return (preferred || $('#config-repo')?.value || $('#patches-repo')?.value || DEFAULT_REPO).trim() || DEFAULT_REPO;
 }
 
 function activeBranch() {
-  return ($('#config-branch')?.value || DEFAULT_BRANCH).trim() || DEFAULT_BRANCH;
+  const tab = activeTabName();
+  const preferred = tab === 'patches' ? $('#patches-branch')?.value : $('#config-branch')?.value;
+  return (preferred || $('#config-branch')?.value || $('#patches-branch')?.value || DEFAULT_BRANCH).trim() || DEFAULT_BRANCH;
+}
+
+function canonicalJson(val) {
+  const sortVal = (v) => {
+    if (Array.isArray(v)) return v.map(sortVal);
+    if (v && typeof v === 'object') {
+      const out = {};
+      for (const k of Object.keys(v).sort()) out[k] = sortVal(v[k]);
+      return out;
+    }
+    return v;
+  };
+  return JSON.stringify(sortVal(val));
+}
+
+/**
+ * Bind reliable Close (`×`), Cancel, backdrop click, and Escape handlers
+ * onto a native `<dialog>` element and return a cleanup function.
+ */
+function bindModalDismiss(dlg) {
+  const closeBtns = [...dlg.querySelectorAll('[data-modal-close]')];
+  const onBtnClick = (e) => {
+    e.preventDefault();
+    dlg.close(e.currentTarget.dataset.modalClose || 'cancel');
+  };
+  for (const btn of closeBtns) btn.addEventListener('click', onBtnClick);
+
+  const onBackdropClick = (e) => {
+    if (e.target !== dlg) return;
+    const rect = dlg.getBoundingClientRect();
+    const inside = (
+      e.clientX >= rect.left &&
+      e.clientX <= rect.right &&
+      e.clientY >= rect.top &&
+      e.clientY <= rect.bottom
+    );
+    if (!inside) dlg.close('cancel');
+  };
+  dlg.addEventListener('click', onBackdropClick);
+
+  const onCancel = (e) => {
+    e.preventDefault();
+    dlg.close('cancel');
+  };
+  dlg.addEventListener('cancel', onCancel);
+
+  return () => {
+    for (const btn of closeBtns) btn.removeEventListener('click', onBtnClick);
+    dlg.removeEventListener('click', onBackdropClick);
+    dlg.removeEventListener('cancel', onCancel);
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -231,7 +292,7 @@ const configSchema = {
         required: ['name', 'repo', 'branch'],
         properties: {
           name: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]*$', description: 'Release-name slug (lowercase, hyphens).' },
-          source_package: { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$', title: 'Original package ID (variants)', description: 'Optional: stock APK package ID when installing a cloned build.' },
+          source_package: { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$', title: 'Original package ID (variants)', description: 'Optional: stock APK package ID when installing a cloned build. Also used for automatic Google Play icon fetching in README capsule pills.' },
           repo: { type: 'string', pattern: PATCH_SOURCE.source, description: `${PATCH_SOURCE_FORMAT}.` },
           branch: { type: 'string', pattern: '^[A-Za-z0-9._/-]+$', description: 'Release channel: main prefers stable, dev prefers prereleases.' },
           apkmirror_path: { type: 'string', pattern: '^[^/\\s]+/[^/\\s]+$', description: 'Optional publisher/package slug override. Falls back to dynamic search if omitted or 404.' },
@@ -363,6 +424,7 @@ function updateConfigSummaryWith(val) {
   if (!val || typeof val !== 'object') {
     $('#config-summary').textContent = 'No data loaded';
     $('#config-actions').hidden = true;
+    syncDirtyState();
     return;
   }
   const apps = val.patch_repos ? Object.keys(val.patch_repos).length : 0;
@@ -374,11 +436,14 @@ function updateConfigSummaryWith(val) {
     try {
       const orig = JSON.parse(configOriginalJson);
       const diff = apps - (orig.patch_repos ? Object.keys(orig.patch_repos).length : 0);
-      $('#config-diff-info').textContent = `Δ apps: ${diff >= 0 ? '+' : ''}${diff}`;
+      $('#config-diff-info').textContent = isConfigDirty()
+        ? `Modified · Δ apps: ${diff >= 0 ? '+' : ''}${diff}`
+        : 'No unsaved changes';
     } catch { $('#config-diff-info').textContent = ''; }
   } else {
     $('#config-diff-info').textContent = '';
   }
+  syncDirtyState();
 }
 
 // ---------------------------------------------------------------------------
@@ -403,7 +468,7 @@ const patchesEditor = new PatchesEditor($('#patches-editor'), $('#patches-warnin
       configEditor.setValue(next);
     }
     updateConfigSummary();
-    toast('success', `Pinned ${pkg}: ${patchName}.${key} = "${value}". Remember to click Save changes.`);
+    toast('success', `Pinned ${pkg}: ${patchName}.${key} = "${value}". Commit both files together from the Commit bar.`);
   },
 });
 
@@ -423,12 +488,17 @@ function updatePatchesSummary() {
   }
   $('#patches-summary').textContent = apps === 0
     ? 'No data loaded'
-    : `${apps} app${apps === 1 ? '' : 's'}, ${patches} patch${patches === 1 ? '' : 'es'} (${off} disabled)`;
+    : `${apps} app${apps === 1 ? '' : 's'} · ${patches} patches (${off} off)`;
   $('#patches-actions').hidden = apps === 0;
   const d = patchesEditor.diffSummary();
-  $('#patches-diff-info').textContent = d
-    ? `Δ ${d.added} added · ${d.removed} removed · ${d.changed} changed`
-    : '';
+  if (isPatchesDirty() && d) {
+    $('#patches-diff-info').textContent = `Δ ${d.added} added · ${d.removed} removed · ${d.changed} changed`;
+  } else if (apps > 0) {
+    $('#patches-diff-info').textContent = 'No unsaved changes';
+  } else {
+    $('#patches-diff-info').textContent = '';
+  }
+  syncDirtyState();
 }
 
 async function loadAllUpstreamMeta({ force = false } = {}) {
@@ -569,6 +639,7 @@ $('#config-clear').addEventListener('click', () => {
   clearAlert($('#config-warnings'));
   $('#config-summary').textContent = 'No data loaded';
   $('#config-actions').hidden = true;
+  syncDirtyState();
 });
 
 $('#config-download').addEventListener('click', () => {
@@ -584,8 +655,118 @@ $('#config-copy').addEventListener('click', async () => {
 });
 
 // ---------------------------------------------------------------------------
-// 4. Auth UI, Status Strip & Atomic Save Flow
+// 4. Dirty Tracking, Auth UI, Status Strip & Atomic Save Flow
 // ---------------------------------------------------------------------------
+
+function isPatchesDirty() {
+  const data = patchesEditor.getData();
+  if (Object.keys(data).length === 0) return false;
+  if (patchesEditor.originalJson == null) return true;
+  try {
+    return canonicalJson(JSON.parse(patchesEditor.originalJson)) !== canonicalJson(data);
+  } catch {
+    return patchesEditor.originalJson.trim() !== patchesEditor.getJson(2).trim();
+  }
+}
+
+function isConfigDirty() {
+  const cObj = getConfigObject();
+  if (!cObj || typeof cObj !== 'object' || Object.keys(cObj).length === 0) return false;
+  if (!configOriginalJson) return true;
+  try {
+    return canonicalJson(JSON.parse(configOriginalJson)) !== canonicalJson(cObj);
+  } catch {
+    return configOriginalJson.trim() !== getConfigJson().trim();
+  }
+}
+
+function collectChangedFiles() {
+  const files = {};
+  if (isPatchesDirty()) {
+    files['patches.json'] = patchesEditor.getJson(2);
+  }
+  if (isConfigDirty()) {
+    files['config.json'] = getConfigJson();
+  }
+  return files;
+}
+
+function syncDirtyState() {
+  const pDirty = isPatchesDirty();
+  const cDirty = isConfigDirty();
+  const changed = [];
+  if (pDirty) changed.push('patches.json');
+  if (cDirty) changed.push('config.json');
+  const count = changed.length;
+
+  const pDot = $('#patches-dirty-dot');
+  const cDot = $('#config-dirty-dot');
+  if (pDot) pDot.hidden = !pDirty;
+  if (cDot) cDot.hidden = !cDirty;
+
+  const navBtn = $('#nav-commit-btn');
+  const navLabel = $('#nav-commit-label');
+  if (navBtn && navLabel) {
+    navBtn.classList.toggle('has-changes', count > 0);
+    if (count === 0) {
+      navLabel.textContent = 'Commit…';
+    } else if (count === 1) {
+      navLabel.textContent = 'Commit 1 file…';
+    } else {
+      navLabel.textContent = `Commit ${count} files…`;
+    }
+  }
+
+  const label = count > 1 ? `Commit ${count} files…` : (count === 1 ? 'Commit 1 file…' : 'Commit changes…');
+  const pSave = $('#patches-save');
+  const cSave = $('#config-save');
+  if (pSave && !pSave.disabled) pSave.textContent = label;
+  if (cSave && !cSave.disabled) cSave.textContent = label;
+
+  const dock = $('#commit-dock');
+  const chips = $('#commit-dock-chips');
+  const hint = $('#commit-dock-hint');
+  if (dock && chips && hint) {
+    dock.hidden = count === 0;
+    document.body.classList.toggle('has-commit-dock', count > 0);
+    if (count > 0) {
+      chips.innerHTML = '';
+      if (pDirty) {
+        const d = patchesEditor.diffSummary();
+        const detail = d && (d.added || d.removed || d.changed)
+          ? `+${d.added} -${d.removed} ~${d.changed}`
+          : 'modified';
+        const chip = document.createElement('span');
+        chip.className = 'dock-chip';
+        chip.innerHTML = `<code>patches.json</code> <span class="dock-chip-meta">${detail}</span>`;
+        chips.appendChild(chip);
+      }
+      if (cDirty) {
+        const chip = document.createElement('span');
+        chip.className = 'dock-chip';
+        chip.innerHTML = '<code>config.json</code> <span class="dock-chip-meta">modified</span>';
+        chips.appendChild(chip);
+      }
+      hint.textContent = count === 2
+        ? '1 atomic commit (both files together)'
+        : '1 atomic commit';
+    }
+  }
+}
+
+window.addEventListener('beforeunload', (e) => {
+  if (Object.keys(collectChangedFiles()).length > 0) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
+
+window.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    openSaveDialog(activeTabName() === 'config' ? 'config' : 'patches');
+  }
+});
 
 function renderAuthIndicator() {
   const slot = $('#auth-indicator');
@@ -593,6 +774,9 @@ function renderAuthIndicator() {
   slot.innerHTML = '';
   if (isAuthenticated()) {
     const u = getUser();
+    const wrap = document.createElement('div');
+    wrap.className = 'auth-user-pill';
+
     const link = document.createElement('a');
     link.href = u?.html_url || '#';
     link.target = '_blank';
@@ -601,25 +785,26 @@ function renderAuthIndicator() {
       const img = document.createElement('img');
       img.src = u.avatar_url;
       img.alt = '';
-      img.width = 20;
-      img.height = 20;
-      img.style.borderRadius = '50%';
-      img.style.verticalAlign = 'middle';
-      img.style.marginRight = '6px';
+      img.width = 22;
+      img.height = 22;
       link.appendChild(img);
     }
     link.appendChild(document.createTextNode(u?.login || 'Signed in'));
+
     const outBtn = document.createElement('button');
     outBtn.type = 'button';
-    outBtn.className = 'btn';
+    outBtn.className = 'btn btn-compact';
     outBtn.textContent = 'Sign out';
     outBtn.addEventListener('click', () => {
       signOut();
       renderAuthIndicator();
+      renderStatusStrip();
       toast('info', 'Signed out and cleared PAT from browser storage.');
     });
-    slot.appendChild(link);
-    slot.appendChild(outBtn);
+
+    wrap.appendChild(link);
+    wrap.appendChild(outBtn);
+    slot.appendChild(wrap);
   } else {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -634,30 +819,72 @@ function promptPatSignIn() {
   return new Promise((resolve) => {
     const dlg = $('#pat-modal');
     if (!dlg) { resolve(false); return; }
-    $('#pat-input').value = '';
-    $('#pat-persist').checked = false;
 
-    const onClose = async () => {
-      dlg.removeEventListener('close', onClose);
-      dlg.removeEventListener('cancel', onCancel);
-      if (dlg.returnValue !== 'submit') { resolve(false); return; }
-      const raw = $('#pat-input').value.trim();
-      const persist = $('#pat-persist').checked;
+    const form = dlg.querySelector('form');
+    const input = $('#pat-input');
+    const persistEl = $('#pat-persist');
+    const toggleBtn = $('#pat-toggle-visibility');
+    const submitBtn = $('#pat-submit-btn');
+    const errEl = $('#pat-modal-error');
+
+    input.value = '';
+    input.type = 'password';
+    if (toggleBtn) toggleBtn.textContent = 'Show';
+    persistEl.checked = false;
+    errEl.hidden = true;
+    errEl.textContent = '';
+    submitBtn.disabled = false;
+    submitBtn.textContent = 'Verify & Sign in';
+
+    const onToggleVis = () => {
+      const showing = input.type === 'text';
+      input.type = showing ? 'password' : 'text';
+      toggleBtn.textContent = showing ? 'Show' : 'Hide';
+      toggleBtn.setAttribute('aria-label', showing ? 'Show token' : 'Hide token');
+    };
+    toggleBtn?.addEventListener('click', onToggleVis);
+
+    let verified = false;
+    const onSubmit = async (e) => {
+      e.preventDefault();
+      const raw = input.value.trim();
+      if (!raw) {
+        errEl.textContent = 'Enter a GitHub personal access token.';
+        errEl.hidden = false;
+        input.focus();
+        return;
+      }
+      errEl.hidden = true;
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Verifying…';
       try {
-        const { user } = await signInWithToken(raw, persist);
+        const { user } = await signInWithToken(raw, persistEl.checked);
+        verified = true;
         renderAuthIndicator();
+        renderStatusStrip();
         toast('success', `Signed in as ${user.login}`);
-        resolve(true);
+        dlg.close('submit');
       } catch (err) {
-        toast('error', `PAT verification failed: ${err.message}`);
-        resolve(false);
+        errEl.textContent = `Verification failed: ${err.message}`;
+        errEl.hidden = false;
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Verify & Sign in';
+        input.focus();
       }
     };
-    const onCancel = (e) => { e.preventDefault(); dlg.close('cancel'); };
+    form.addEventListener('submit', onSubmit);
+
+    const cleanupDismiss = bindModalDismiss(dlg);
+    const onClose = () => {
+      cleanupDismiss();
+      form.removeEventListener('submit', onSubmit);
+      toggleBtn?.removeEventListener('click', onToggleVis);
+      dlg.removeEventListener('close', onClose);
+      resolve(verified && dlg.returnValue === 'submit');
+    };
     dlg.addEventListener('close', onClose);
-    dlg.addEventListener('cancel', onCancel);
     dlg.showModal();
-    setTimeout(() => $('#pat-input')?.focus(), 0);
+    setTimeout(() => input.focus(), 0);
   });
 }
 
@@ -666,56 +893,34 @@ async function renderStatusStrip() {
   if (!strip) return;
   const repo = activeRepo();
   const { latestBuild, completedRuns } = await fetchRepoStatus(repo, getToken());
-  const parts = [];
+  strip.innerHTML = '';
+
+  const addPill = (dotClass, text, href = null) => {
+    const el = href ? document.createElement('a') : document.createElement('span');
+    el.className = 'status-pill';
+    if (href) {
+      el.href = href;
+      el.target = '_blank';
+      el.rel = 'noopener';
+    }
+    const dot = document.createElement('span');
+    dot.className = `dot ${dotClass}`;
+    el.appendChild(dot);
+    el.appendChild(document.createTextNode(text));
+    strip.appendChild(el);
+  };
+
   if (latestBuild) {
     const status = latestBuild.conclusion || latestBuild.status || 'unknown';
-    parts.push(`Latest build: ${status} (#${latestBuild.run_number || '?'})`);
+    const dotClass = status === 'success'
+      ? 'dot-ok'
+      : (status === 'failure' || status === 'timed_out' ? 'dot-err' : 'dot-warn');
+    addPill(dotClass, `Latest build: ${status} (#${latestBuild.run_number || '?'})`, latestBuild.html_url || null);
   }
   if (completedRuns != null) {
-    parts.push(`Stored completed runs: ${completedRuns}/60`);
+    addPill('dot-info', `Stored runs: ${completedRuns}/60`);
   }
-  parts.push('Next builds: 07:25 / 15:25 / 23:25 IST');
-  strip.textContent = parts.join(' · ');
-}
-
-function canonicalJson(val) {
-  const sortVal = (v) => {
-    if (Array.isArray(v)) return v.map(sortVal);
-    if (v && typeof v === 'object') {
-      const out = {};
-      for (const k of Object.keys(v).sort()) out[k] = sortVal(v[k]);
-      return out;
-    }
-    return v;
-  };
-  return JSON.stringify(sortVal(val));
-}
-
-function collectChangedFiles() {
-  const files = {};
-  const pContent = patchesEditor.getJson(2);
-  if (Object.keys(patchesEditor.getData()).length > 0) {
-    const d = patchesEditor.diffSummary();
-    if (!d || d.added > 0 || d.removed > 0 || d.changed > 0) {
-      files['patches.json'] = pContent;
-    }
-  }
-  const cObj = getConfigObject();
-  if (cObj && typeof cObj === 'object' && Object.keys(cObj).length > 0) {
-    const cContent = getConfigJson();
-    let changed = true;
-    if (configOriginalJson) {
-      try {
-        changed = canonicalJson(JSON.parse(configOriginalJson)) !== canonicalJson(cObj);
-      } catch {
-        changed = configOriginalJson.trim() !== cContent.trim();
-      }
-    }
-    if (changed) {
-      files['config.json'] = cContent;
-    }
-  }
-  return files;
+  addPill('dot-accent', 'Next builds: 07:25 AM / 03:25 PM / 11:25 PM IST');
 }
 
 function openSaveModal({ defaultRepo, defaultBranch, defaultTitle, fileList }) {
@@ -729,6 +934,7 @@ function openSaveModal({ defaultRepo, defaultBranch, defaultTitle, fileList }) {
     const bodyField = $('#save-modal-body-field');
     const dispatchRow = $('#save-modal-dispatch-row');
     const submitBtn = $('#save-modal-submit');
+    const filesHost = $('#save-modal-files');
     const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 
     const syncMode = () => {
@@ -737,21 +943,31 @@ function openSaveModal({ defaultRepo, defaultBranch, defaultTitle, fileList }) {
       branchEl.value = isPr ? `automorphe-ui-${ts}` : defaultBranch;
       bodyField.hidden = !isPr;
       dispatchRow.hidden = isPr;
-      submitBtn.textContent = isPr ? 'Open pull request' : 'Commit changes';
+      submitBtn.textContent = isPr
+        ? 'Open pull request'
+        : `Commit ${fileList.length} file${fileList.length === 1 ? '' : 's'}`;
     };
+
+    filesHost.innerHTML = '';
+    for (const f of fileList) {
+      const chip = document.createElement('code');
+      chip.className = 'file-chip';
+      chip.textContent = f;
+      filesHost.appendChild(chip);
+    }
 
     modeEl.value = 'commit';
     $('#save-modal-repo').value = defaultRepo;
     $('#save-modal-title').value = defaultTitle;
     $('#save-modal-body').value = 'Updated via AutoMorpheBuilder UI.';
-    $('#save-modal-files').textContent = fileList.join(' + ');
     $('#save-modal-dispatch').checked = false;
     syncMode();
     modeEl.onchange = syncMode;
 
+    const cleanupDismiss = bindModalDismiss(dlg);
     const onClose = () => {
+      cleanupDismiss();
       dlg.removeEventListener('close', onClose);
-      dlg.removeEventListener('cancel', onCancel);
       if (dlg.returnValue === 'submit') {
         resolve({
           mode: modeEl.value,
@@ -765,28 +981,26 @@ function openSaveModal({ defaultRepo, defaultBranch, defaultTitle, fileList }) {
         resolve(null);
       }
     };
-    const onCancel = (e) => { e.preventDefault(); dlg.close('cancel'); };
     dlg.addEventListener('close', onClose);
-    dlg.addEventListener('cancel', onCancel);
     dlg.showModal();
   });
 }
 
-async function openSaveDialog(tab) {
-  if (!isAuthenticated()) {
-    const ok = await promptPatSignIn();
-    if (!ok) return;
-  }
-
+async function openSaveDialog(source = 'nav') {
   const files = collectChangedFiles();
   const fileList = Object.keys(files);
   if (!fileList.length) {
-    toast('info', 'No changes to commit — loaded files are unchanged.');
+    toast('info', 'No unsaved changes yet — edit patches.json or config.json first.');
     return;
   }
   if (files['config.json'] && !runConfigValidation().valid) {
     toast('error', 'Fix config.json validation errors before committing.');
     return;
+  }
+
+  if (!isAuthenticated()) {
+    const ok = await promptPatSignIn();
+    if (!ok) return;
   }
 
   const defaultTitle = `chore: update ${fileList.join(' and ')} via UI`;
@@ -798,8 +1012,10 @@ async function openSaveDialog(tab) {
   });
   if (!choice) return;
 
-  const btn = $(`#${tab}-save`);
-  const orig = btn?.textContent;
+  const btn = source === 'dock'
+    ? $('#commit-dock-save')
+    : (source === 'nav' ? $('#nav-commit-btn') : $(`#${source}-save`));
+  const origText = btn?.textContent;
   if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
 
   try {
@@ -813,7 +1029,11 @@ async function openSaveDialog(tab) {
         title: choice.title,
         body: choice.body,
       });
-      toast('success', `PR opened with ${fileList.join(' + ')}`, { duration: 8000, href: pr.html_url, linkLabel: 'Open PR' });
+      toast('success', `PR opened with ${fileList.join(' + ')}`, {
+        duration: 8000,
+        href: pr.html_url,
+        linkLabel: 'Open PR',
+      });
     } else {
       const committed = await commitFiles({
         repo: choice.repo,
@@ -852,15 +1072,27 @@ async function openSaveDialog(tab) {
         }
       }
     }
-    if (btn) { btn.textContent = 'Saved ✓'; setTimeout(() => { btn.disabled = false; btn.textContent = orig; }, 3000); }
+    if (btn) {
+      btn.textContent = 'Saved ✓';
+      setTimeout(() => {
+        btn.disabled = false;
+        syncDirtyState();
+      }, 2200);
+    }
   } catch (err) {
     toast('error', `Save failed: ${err.message}`, { duration: 10000 });
-    if (btn) { btn.textContent = orig; btn.disabled = false; }
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = origText;
+      syncDirtyState();
+    }
   }
 }
 
 $('#patches-save')?.addEventListener('click', () => openSaveDialog('patches'));
 $('#config-save')?.addEventListener('click', () => openSaveDialog('config'));
+$('#nav-commit-btn')?.addEventListener('click', () => openSaveDialog('nav'));
+$('#commit-dock-save')?.addEventListener('click', () => openSaveDialog('dock'));
 
 // ---------------------------------------------------------------------------
 // 5. Boot
@@ -869,6 +1101,7 @@ $('#config-save')?.addEventListener('click', () => openSaveDialog('config'));
 (async function boot() {
   renderAuthIndicator();
   renderStatusStrip();
+  syncDirtyState();
   try {
     const [configText, patchesText] = await Promise.all([
       fetchRaw(DEFAULT_REPO, DEFAULT_BRANCH, 'config.json'),
@@ -882,5 +1115,14 @@ $('#config-save')?.addEventListener('click', () => openSaveDialog('config'));
     loadAllUpstreamMeta();
   } catch (err) {
     console.warn('Could not pre-load repo files:', err);
+    showAlert($('#patches-warnings'), 'warning', `Could not preload files from ${DEFAULT_REPO}@${DEFAULT_BRANCH}.`, [
+      err.message,
+      'Use "Load patches.json" or "Reload from main" to try again.',
+    ]);
+    showAlert($('#config-warnings'), 'warning', `Could not preload config.json from ${DEFAULT_REPO}@${DEFAULT_BRANCH}.`, [
+      err.message,
+    ]);
+    $('#patches-summary').textContent = 'No data loaded';
+    $('#config-summary').textContent = 'No data loaded';
   }
 })();
