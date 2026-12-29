@@ -234,6 +234,46 @@ describe('selectRunsToDelete', () => {
       skippedActive: [],
     });
   });
+
+  test('applies per-workflow overrides while keeping global defaults for other workflows', () => {
+    const buildName = 'Build Morphe-patched apps';
+    const runs = [
+      // 7 successful build runs -> keep newest 6, delete oldest 1.
+      ...Array.from({ length: 7 }, (_, i) => makeRun({
+        id: 100 + i,
+        workflow_id: 10,
+        name: buildName,
+        conclusion: 'success',
+        created_at: daysAgo(i * 0.2),
+      })),
+      // 4 recent failed build runs + 1 expired (>7d) -> keep newest 3, delete 4th and expired.
+      makeRun({ id: 201, workflow_id: 10, name: buildName, conclusion: 'failure', created_at: daysAgo(1) }),
+      makeRun({ id: 202, workflow_id: 10, name: buildName, conclusion: 'failure', created_at: daysAgo(2) }),
+      makeRun({ id: 203, workflow_id: 10, name: buildName, conclusion: 'timed_out', created_at: daysAgo(3) }),
+      makeRun({ id: 204, workflow_id: 10, name: buildName, conclusion: 'failure', created_at: daysAgo(4) }),
+      makeRun({ id: 205, workflow_id: 10, name: buildName, conclusion: 'failure', created_at: daysAgo(8) }),
+      // Other workflow (CI): stays on defaults (2 passed, 1 recent failed).
+      makeRun({ id: 301, workflow_id: 20, name: 'CI', conclusion: 'success', created_at: daysAgo(0.1) }),
+      makeRun({ id: 302, workflow_id: 20, name: 'CI', conclusion: 'success', created_at: daysAgo(0.2) }),
+      makeRun({ id: 303, workflow_id: 20, name: 'CI', conclusion: 'success', created_at: daysAgo(0.3) }),
+      makeRun({ id: 304, workflow_id: 20, name: 'CI', conclusion: 'failure', created_at: daysAgo(1) }),
+      makeRun({ id: 305, workflow_id: 20, name: 'CI', conclusion: 'failure', created_at: daysAgo(2) }),
+    ];
+
+    const { toDelete, kept } = selectRunsToDelete(runs, {
+      keepSuccess: 2,
+      keepFailed: 1,
+      keepFailedDays: 7,
+      maxTotalRuns: 60,
+      workflowOverrides: {
+        [buildName]: { keepSuccess: 6, keepFailed: 3 },
+      },
+      nowMs: NOW_MS,
+    });
+
+    expect(toDelete.map((r) => r.id).sort((a, b) => a - b)).toEqual([106, 204, 205, 303, 305]);
+    expect(kept).toHaveLength(12);
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -40,7 +40,10 @@ const MS_PER_DAY = 86_400_000;
 /** @constant {number} Default newest successful runs kept per workflow. */
 const DEFAULT_KEEP_SUCCESS = 2;
 
-/** @constant {number} Default retention window (days) for newest failed run per workflow. */
+/** @constant {number} Default newest failed runs kept per workflow within KEEP_FAILED_DAYS. */
+const DEFAULT_KEEP_FAILED = 1;
+
+/** @constant {number} Default retention window (days) for newest failed run(s) per workflow. */
 const DEFAULT_KEEP_FAILED_DAYS = 7;
 
 /** @constant {number} Default ceiling for total retained completed runs. */
@@ -94,6 +97,55 @@ function workflowKeyOf(run) {
 }
 
 /**
+ * Parse an optional JSON map of per-workflow retention overrides keyed by
+ * workflow name or numeric `workflow_id`. Fails open to `{}` on invalid JSON.
+ *
+ * Example: `{"Build Morphe-patched apps":{"keepSuccess":6,"keepFailed":3}}`
+ *
+ * @param {string|object|undefined|null} value
+ * @returns {Record<string, { keepSuccess?: number, keepFailed?: number, keepFailedDays?: number }>}
+ */
+function parseWorkflowOverrides(value) {
+  if (!value) return {};
+  const raw = typeof value === 'string' ? (() => {
+    try { return JSON.parse(value); } catch { return null; }
+  })() : value;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+
+  const out = {};
+  for (const [key, cfg] of Object.entries(raw)) {
+    if (!key || !cfg || typeof cfg !== 'object' || Array.isArray(cfg)) continue;
+    const entry = {};
+    if (cfg.keepSuccess !== undefined) entry.keepSuccess = parseNonNegativeInt(cfg.keepSuccess, DEFAULT_KEEP_SUCCESS);
+    if (cfg.keepFailed !== undefined) entry.keepFailed = parseNonNegativeInt(cfg.keepFailed, DEFAULT_KEEP_FAILED);
+    if (cfg.keepFailedDays !== undefined) entry.keepFailedDays = parseNonNegativeInt(cfg.keepFailedDays, DEFAULT_KEEP_FAILED_DAYS);
+    if (Object.keys(entry).length > 0) out[key] = entry;
+  }
+  return out;
+}
+
+/**
+ * Resolve effective retention limits for a workflow group, matching overrides
+ * by numeric `workflow_id` first and workflow `name` second.
+ *
+ * @param {Array<object>} wfRuns
+ * @param {{ keepSuccess: number, keepFailed: number, keepFailedDays: number }} defaults
+ * @param {Record<string, object>} overrides
+ * @returns {{ keepSuccess: number, keepFailed: number, keepFailedDays: number }}
+ */
+function resolveWorkflowPolicy(wfRuns, defaults, overrides) {
+  const sample = wfRuns[0] || {};
+  const idKey = sample.workflow_id !== undefined && sample.workflow_id !== null ? String(sample.workflow_id) : '';
+  const nameKey = sample.name ? String(sample.name) : '';
+  const override = (idKey && overrides[idKey]) || (nameKey && overrides[nameKey]) || {};
+  return {
+    keepSuccess: override.keepSuccess ?? defaults.keepSuccess,
+    keepFailed: override.keepFailed ?? defaults.keepFailed,
+    keepFailedDays: override.keepFailedDays ?? defaults.keepFailedDays,
+  };
+}
+
+/**
  * Return `true` when `run` is completed and eligible for cleanup evaluation.
  * Active runs (`in_progress`, `queued`, etc.) are never treated as completed.
  *
@@ -136,14 +188,16 @@ function createdAtMs(run) {
  */
 function selectRunsToDelete(runs, opts = {}) {
   const keepSuccess = opts.keepSuccess ?? DEFAULT_KEEP_SUCCESS;
+  const keepFailed = opts.keepFailed ?? DEFAULT_KEEP_FAILED;
   const keepFailedDays = opts.keepFailedDays ?? DEFAULT_KEEP_FAILED_DAYS;
   const maxTotalRuns = opts.maxTotalRuns ?? DEFAULT_MAX_TOTAL_RUNS;
+  const workflowOverrides = parseWorkflowOverrides(opts.workflowOverrides);
   const currentRunId = opts.currentRunId != null && String(opts.currentRunId).trim() !== ''
     ? String(opts.currentRunId).trim()
     : null;
   const selfWorkflowName = opts.selfWorkflowName ? String(opts.selfWorkflowName).trim() : null;
   const nowMs = opts.nowMs ?? Date.now();
-  const maxFailedAgeMs = keepFailedDays * MS_PER_DAY;
+  const defaults = { keepSuccess, keepFailed, keepFailedDays };
 
   const skippedActive = [];
   const completedRuns = [];
@@ -184,10 +238,12 @@ function selectRunsToDelete(runs, opts = {}) {
   const reserveSelfSlot = Boolean(currentRunId !== null && selfWorkflowName);
 
   for (const wfRuns of byWorkflow.values()) {
+    const policy = resolveWorkflowPolicy(wfRuns, defaults, workflowOverrides);
     const isSelfWorkflow = reserveSelfSlot && wfRuns.some((r) => r.name === selfWorkflowName);
-    const wfKeepSuccess = isSelfWorkflow ? Math.max(0, keepSuccess - 1) : keepSuccess;
+    const wfKeepSuccess = isSelfWorkflow ? Math.max(0, policy.keepSuccess - 1) : policy.keepSuccess;
+    const maxFailedAgeMs = policy.keepFailedDays * MS_PER_DAY;
     let successKept = 0;
-    let recentFailureKept = false;
+    let failedKept = 0;
 
     for (const run of wfRuns) {
       if (run.conclusion === 'success') {
@@ -200,11 +256,11 @@ function selectRunsToDelete(runs, opts = {}) {
 
       if (FAILED_CONCLUSIONS.has(run.conclusion)) {
         const ageMs = nowMs - createdAtMs(run);
-        // Only keep the single newest failed run inside the retention window;
-        // older duplicates and anything >= keepFailedDays old are deleted.
-        if (ageMs < maxFailedAgeMs && !recentFailureKept) {
+        // Keep up to `policy.keepFailed` newest failed runs inside the retention window;
+        // older duplicates and anything >= policy.keepFailedDays old are deleted.
+        if (ageMs < maxFailedAgeMs && failedKept < policy.keepFailed) {
           keepIds.add(String(run.id));
-          recentFailureKept = true;
+          failedKept += 1;
         }
       }
     }
@@ -440,8 +496,10 @@ async function runCleanup(opts = {}) {
   if (!token) throw new Error('GH_TOKEN or GITHUB_TOKEN is required');
 
   const keepSuccess = opts.keepSuccess ?? parseNonNegativeInt(process.env.KEEP_SUCCESS, DEFAULT_KEEP_SUCCESS);
+  const keepFailed = opts.keepFailed ?? parseNonNegativeInt(process.env.KEEP_FAILED, DEFAULT_KEEP_FAILED);
   const keepFailedDays = opts.keepFailedDays ?? parseNonNegativeInt(process.env.KEEP_FAILED_DAYS, DEFAULT_KEEP_FAILED_DAYS);
   const maxTotalRuns = opts.maxTotalRuns ?? parseNonNegativeInt(process.env.MAX_TOTAL_RUNS, DEFAULT_MAX_TOTAL_RUNS);
+  const workflowOverrides = parseWorkflowOverrides(opts.workflowOverrides ?? process.env.WORKFLOW_OVERRIDES);
   const currentRunId = opts.currentRunId !== undefined
     ? opts.currentRunId
     : (process.env.CURRENT_RUN_ID || process.env.GITHUB_RUN_ID || null);
@@ -466,6 +524,7 @@ async function runCleanup(opts = {}) {
       const selfRuns = await listSelfCompletedRuns(repo, token, { fetchImpl: opts.fetchImpl });
       const selfPlan = selectRunsToDelete(selfRuns, {
         keepSuccess: currentRunId != null ? Math.max(0, keepSuccess - 1) : keepSuccess,
+        keepFailed,
         keepFailedDays,
         maxTotalRuns,
         currentRunId,
@@ -494,8 +553,10 @@ async function runCleanup(opts = {}) {
   const allRuns = await listAllWorkflowRuns(repo, token, { fetchImpl: opts.fetchImpl });
   const { toDelete, kept, skippedActive } = selectRunsToDelete(allRuns, {
     keepSuccess,
+    keepFailed,
     keepFailedDays,
     maxTotalRuns,
+    workflowOverrides,
     currentRunId,
     selfWorkflowName,
     nowMs: opts.nowMs,
@@ -504,7 +565,8 @@ async function runCleanup(opts = {}) {
   console.log(
     `[cleanup-runs] Repo=${repo} total=${allRuns.length} active/protected=${skippedActive.length} `
     + `kept=${kept.length} toDelete=${toDelete.length} `
-    + `(keepSuccess=${keepSuccess}, keepFailedDays=${keepFailedDays}, maxTotalRuns=${maxTotalRuns}, dryRun=${dryRun})`,
+    + `(keepSuccess=${keepSuccess}, keepFailed=${keepFailed}, keepFailedDays=${keepFailedDays}, `
+    + `maxTotalRuns=${maxTotalRuns}, overrides=${Object.keys(workflowOverrides).length}, dryRun=${dryRun})`,
   );
 
   const { deleted, failedDeletes } = await applyDeletions(toDelete, repo, token, {
@@ -541,10 +603,12 @@ if (require.main === module) {
 module.exports = {
   FAILED_CONCLUSIONS,
   DEFAULT_KEEP_SUCCESS,
+  DEFAULT_KEEP_FAILED,
   DEFAULT_KEEP_FAILED_DAYS,
   DEFAULT_MAX_TOTAL_RUNS,
   parseNonNegativeInt,
   parseBoolean,
+  parseWorkflowOverrides,
   workflowKeyOf,
   selectRunsToDelete,
   getCompletedRunCount,

@@ -30,6 +30,11 @@ on:
         required: false
         default: '60'
         type: string
+      workflow_overrides:
+        description: 'JSON map of per-workflow retention overrides (keyed by workflow name or ID)'
+        required: false
+        default: '{"Build Morphe-patched apps":{"keepSuccess":6,"keepFailed":3}}'
+        type: string
       dry_run:
         description: 'Log runs that would be deleted without deleting them'
         required: false
@@ -74,6 +79,9 @@ jobs:
           KEEP_FAILED_DAYS: ${{ inputs.keep_failed_days || '7' }}
           # Maximum total completed runs to keep after age-based and failure deduplication.
           MAX_TOTAL_RUNS: ${{ inputs.max_total_runs || '60' }}
+          # Keep extra history for Build Morphe-patched apps (6 passed, 3 recent failed < 7d)
+          # while all other workflows stay at 2 passed and 1 recent failed.
+          WORKFLOW_OVERRIDES: ${{ inputs.workflow_overrides || '{"Build Morphe-patched apps":{"keepSuccess":6,"keepFailed":3}}' }}
           # Preview deletions without calling DELETE when true.
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
           # On workflow_run events, only execute full cleanup when completed runs > MAX_TOTAL_RUNS.
