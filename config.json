@@ -56,7 +56,7 @@
       "name": "sbrowserx",
       "repo": "vortexnode/SBrowserX",
       "branch": "main",
-      "apkmirror_path": "samsung-electronics-co-ltd/samsung-browser",
+      "apkmirror_path": "samsung-electronics-co-ltd/samsung-internet-for-android",
       "display_name": "SBrowserX"
     },
     "com.tradingview.tradingviewapp": {

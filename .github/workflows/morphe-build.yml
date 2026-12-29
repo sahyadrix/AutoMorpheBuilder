@@ -240,12 +240,13 @@ jobs:
           APKMIRROR_API_USER: ${{ secrets.APKMIRROR_API_USER }}
           APKMIRROR_API_PASS: ${{ secrets.APKMIRROR_API_PASS }}
           CF_SOLVER_URL: ${{ vars.CF_SOLVER_URL }}
+          SOURCE_SHARDING: ${{ vars.SOURCE_SHARDING }}
           APKMIRROR_COOKIE_FILE: ${{ runner.temp }}/apkmirror_cookies.txt
           SKIP_LIST: ${{ steps.filter.outputs.skip-list }}
           ANDROID_HOME: /tmp/android-sdk
           ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION }}
-          # Fail fast on hung downloads instead of stalling check-versions for 8 minutes.
-          PRE_DOWNLOAD_TIMEOUT_SECONDS: '120'
+          # Give large APKs (e.g. Messenger ~180 MB) room to finish fallback without stalling check-versions.
+          PRE_DOWNLOAD_TIMEOUT_SECONDS: '180'
         run: bash .github/scripts/pipeline/pre_download_apks.sh
 
       # Uploads one artifact per app (`pre-downloaded-<pkg>`) so each parallel build
@@ -487,6 +488,7 @@ jobs:
           APKMIRROR_API_USER: ${{ secrets.APKMIRROR_API_USER }}
           APKMIRROR_API_PASS: ${{ secrets.APKMIRROR_API_PASS }}
           CF_SOLVER_URL: ${{ vars.CF_SOLVER_URL }}
+          SOURCE_SHARDING: ${{ vars.SOURCE_SHARDING }}
           APKMIRROR_COOKIE_FILE: ${{ runner.temp }}/apkmirror_cookies.txt
           TARGET_VERSION: ${{ steps.targetver.outputs.version }}
           APKS_DIR: ${{ env.APKS_DIR }}
@@ -603,6 +605,7 @@ jobs:
           APKMIRROR_API_USER: ${{ secrets.APKMIRROR_API_USER }}
           APKMIRROR_API_PASS: ${{ secrets.APKMIRROR_API_PASS }}
           CF_SOLVER_URL: ${{ vars.CF_SOLVER_URL }}
+          SOURCE_SHARDING: ${{ vars.SOURCE_SHARDING }}
           APKMIRROR_COOKIE_FILE: ${{ runner.temp }}/apkmirror_cookies.txt
           TARGET_VERSION: ${{ steps.targetver.outputs.version }}
           APKS_DIR: ${{ env.APKS_DIR }}

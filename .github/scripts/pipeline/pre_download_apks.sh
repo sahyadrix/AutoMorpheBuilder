@@ -8,7 +8,7 @@
 # retries and validates the final APK. SKIP_LIST omits apps with complete
 # matching releases, and compat-failed.json omits dropped apps.
 #
-# Each downloader is bounded by PRE_DOWNLOAD_TIMEOUT_SECONDS (default 120s)
+# Each downloader is bounded by PRE_DOWNLOAD_TIMEOUT_SECONDS (default 180s)
 # so a single hung source cannot stall check-versions.
 # ---------------------------------------------------------------------------
 
@@ -32,8 +32,8 @@ _default_repo_versions='{}'
 REPO_VERSIONS="${REPO_VERSIONS:-$_default_repo_versions}"
 SKIP_LIST="${SKIP_LIST:-[]}"
 
-# Fail fast on hung downloads (was 480s) so check-versions stays responsive.
-PRE_DOWNLOAD_TIMEOUT_SECONDS="${PRE_DOWNLOAD_TIMEOUT_SECONDS:-120}"
+# Fail fast on hung downloads while giving large APKs (~180 MB+) room to finish fallback.
+PRE_DOWNLOAD_TIMEOUT_SECONDS="${PRE_DOWNLOAD_TIMEOUT_SECONDS:-180}"
 
 mkdir -p "$APK_DIR" "$RESULTS_DIR"
 
