@@ -1109,7 +1109,7 @@ label.btn { cursor: pointer; }
 .cfg-field input,
 .cfg-field select,
 .cfg-json-ta,
-.cfg-raw-textarea {
+.raw-json-textarea {
   width: 100%;
   padding: 7px 10px;
   background: var(--color-bg);
@@ -1134,7 +1134,7 @@ label.btn { cursor: pointer; }
 .cfg-field input:focus,
 .cfg-field select:focus,
 .cfg-json-ta:focus,
-.cfg-raw-textarea:focus {
+.raw-json-textarea:focus {
   outline: none;
   border-color: var(--color-link);
   box-shadow: var(--shadow-focus);
@@ -1287,7 +1287,7 @@ label.btn { cursor: pointer; }
 .cfg-adv-stack { display: flex; flex-direction: column; gap: 10px; }
 
 .cfg-json-ta,
-.cfg-raw-textarea {
+.raw-json-textarea {
   font-family: var(--font-mono);
   font-size: 12.5px;
   line-height: 1.48;
@@ -1328,16 +1328,17 @@ label.btn { cursor: pointer; }
 .cfg-cache-card[open] > summary { border-bottom: 1px solid var(--color-border); background: var(--color-bg-subtle); }
 .cfg-cache-body { padding: var(--sp-4); }
 
-.cfg-raw-wrap {
+/* ─── Shared Raw JSON Editor (used by both Config and Patches tabs) ─────── */
+.raw-json-wrap {
   background: var(--color-bg-elevated);
   border: 1px solid var(--color-border);
   border-radius: var(--r-lg);
   padding: var(--sp-4);
   box-shadow: var(--shadow-xs);
 }
-.cfg-raw-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-3); flex-wrap: wrap; }
-.cfg-raw-err { margin-bottom: var(--sp-2); padding: 8px 12px; font-size: var(--fs-xs); }
-.cfg-raw-textarea { min-height: 460px; }
+.raw-json-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-3); flex-wrap: wrap; }
+.raw-json-err { margin-bottom: var(--sp-2); padding: 8px 12px; font-size: var(--fs-xs); }
+.raw-json-textarea { min-height: 460px; }
 
 @media (max-width: 820px) {
   .cfg-grid-4, .cfg-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }

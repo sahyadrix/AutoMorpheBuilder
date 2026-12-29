@@ -136,10 +136,10 @@ export class PatchesEditor {
 
   _renderRawMode() {
     const wrap = document.createElement('div');
-    wrap.className = 'cfg-raw-wrap';
+    wrap.className = 'raw-json-wrap';
 
     const head = document.createElement('div');
-    head.className = 'cfg-raw-head';
+    head.className = 'raw-json-head';
     head.innerHTML = `
       <div>
         <strong>Raw <code>patches.json</code></strong>
@@ -150,13 +150,13 @@ export class PatchesEditor {
     wrap.appendChild(head);
 
     const errBox = document.createElement('div');
-    errBox.className = 'alert error cfg-raw-err';
+    errBox.className = 'alert error raw-json-err';
     errBox.hidden = !this._rawError;
     errBox.textContent = this._rawError;
     wrap.appendChild(errBox);
 
     const ta = document.createElement('textarea');
-    ta.className = 'cfg-raw-textarea';
+    ta.className = 'raw-json-textarea';
     ta.spellcheck = false;
     ta.value = this.getJson(2);
     ta.addEventListener('input', () => {
