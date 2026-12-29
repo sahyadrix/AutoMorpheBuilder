@@ -11,7 +11,7 @@
  *   1. Cache hit short-circuits the rest of the download chain.
  *   2. All sources failing throws cleanly.
  *   3. Parallel resolution picks the first fulfilled source by priority order
- *      (`apkmirror-api` -> `apkmirror` -> `apkeep` when sharding is off).
+ *      (`apkmirror-api` -> `apkmirror` -> `apkeep` -> `uptodown` when sharding is off).
  *
  * Uses sanitized API/HTML fixtures. Playwright is not mocked: the APKMirror
  * HTML parser reads fixture files and real `child_process` APIs launch the
@@ -115,6 +115,11 @@ function fixtureApkmirrorResolver() {
   return Promise.resolve(parseApkmirrorFixture());
 }
 
+/** Stub Uptodown resolver so isolated parallel-resolve tests do not hit live search. */
+function stubUptodownFail() {
+  return Promise.reject(new Error('uptodown unavailable (mocked)'));
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   installFixtureTools();
@@ -140,7 +145,7 @@ describe('parallelResolveSources', () => {
   const VER = '20.44.38';
 
   test('returns the first fulfilled source by index (apkmirror-api wins when apkeep fails)', async () => {
-    // Priority order is apkmirror-api -> apkmirror -> apkeep.
+    // Priority order is apkmirror-api -> apkmirror -> apkeep -> uptodown.
     // Even with APKPure returning empty, apkmirror-api wins at index 0.
     global.fetch = jest.fn((url) => {
       if (url.includes('app_version')) {
@@ -153,6 +158,7 @@ describe('parallelResolveSources', () => {
       execFileImpl: execFile,
       sourceResolvers: {
         apkmirror: fixtureApkmirrorResolver,
+        uptodown: stubUptodownFail,
       },
     });
     expect(result).toEqual({
@@ -171,6 +177,7 @@ describe('parallelResolveSources', () => {
         execFileImpl: execFile,
         sourceResolvers: {
           apkeep: () => Promise.reject(new Error('apkeep: not found')),
+          uptodown: stubUptodownFail,
         },
       })).rejects.toThrow();
 
@@ -184,7 +191,6 @@ describe('parallelResolveSources', () => {
   });
 
   test('returns the first fulfilled source by index (apkmirror-api wins when it succeeds)', async () => {
-    // `apkmirror-api` is index 0, so it wins before considering lower-priority sources.
     const apiUrl = 'https://example.invalid/apkmirror/api.apk';
     const apkeep = jest.fn(() => new Promise(() => {}));
 
@@ -194,6 +200,7 @@ describe('parallelResolveSources', () => {
         apkmirrorApi: async () => ({ url: apiUrl, source: 'apkmirror-api' }),
         apkmirror: fixtureApkmirrorResolver,
         apkeep,
+        uptodown: stubUptodownFail,
       },
     });
     expect(result).toEqual({ url: apiUrl, source: 'apkmirror-api' });
@@ -209,6 +216,7 @@ describe('parallelResolveSources', () => {
       execFileImpl: execFile,
       sourceResolvers: {
         apkmirror: fixtureApkmirrorResolver,
+        uptodown: stubUptodownFail,
       },
     });
     expect(result.source).toBe('apkmirror-api');
@@ -223,13 +231,13 @@ describe('parallelResolveSources', () => {
       execFileImpl: execFile,
       sourceResolvers: {
         apkmirror: () => Promise.reject(new Error('fixture resolver down')),
+        uptodown: stubUptodownFail,
       },
     })).rejects.toThrow(/All sources failed/);
     expect(execFile).not.toHaveBeenCalled();
   });
 
   test('does not throw when fetch returns non-OK', async () => {
-    // Both APKPure and APKMirror API return HTTP 500; injected HTML resolver wins.
     global.fetch = jest.fn(() => Promise.resolve({
       ok: false,
       status: 500,
@@ -241,6 +249,7 @@ describe('parallelResolveSources', () => {
       execFileImpl: execFile,
       sourceResolvers: {
         apkmirror: async () => ({ url: 'https://example.invalid/apkmirror/last.apk', source: 'apkmirror' }),
+        uptodown: stubUptodownFail,
       },
     });
     expect(result).toEqual({ url: 'https://example.invalid/apkmirror/last.apk', source: 'apkmirror' });
@@ -249,11 +258,10 @@ describe('parallelResolveSources', () => {
   });
 
   test('fast source wins while a lower-priority source hangs (no SOURCE_TIMEOUT wait)', async () => {
-    // High-priority `apkmirror-api` resolves immediately while lower-priority
-    // `apkmirror` and `apkeep` hang forever.
     const hangingPromise = new Promise(() => {});
     const apkmirrorImpl = jest.fn(() => hangingPromise);
     const apkeepImpl = jest.fn(() => hangingPromise);
+    const uptodownImpl = jest.fn(() => hangingPromise);
     global.fetch = jest.fn(() => hangingPromise);
 
     const start = Date.now();
@@ -263,6 +271,7 @@ describe('parallelResolveSources', () => {
         apkmirrorApi: async () => ({ url: 'https://apkmirror-api-fast.example/foo.apk', source: 'apkmirror-api' }),
         apkmirror: apkmirrorImpl,
         apkeep: apkeepImpl,
+        uptodown: uptodownImpl,
       },
     });
     const elapsed = Date.now() - start;
@@ -281,13 +290,12 @@ describe('parallelResolveSources', () => {
       execFileImpl: execFile,
       sourceResolvers: {
         apkmirror: () => Promise.reject(new Error('fixture resolver down')),
+        uptodown: stubUptodownFail,
       },
     })).rejects.toThrow(/All sources failed/);
   });
 
   test('a slow high-priority source beats a fast low-priority one', async () => {
-    // Even though `apkeep` resolves immediately, `apkmirror-api` (index 0)
-    // is higher priority, so parallelResolveSources waits for it and returns it.
     const apiUrl = 'https://example.invalid/apkmirror/slow.apk';
     const result = await parallelResolveSources(PKG, VER, {
       execFileImpl: execFile,
@@ -295,6 +303,7 @@ describe('parallelResolveSources', () => {
         apkmirrorApi: () => new Promise((resolve) => setTimeout(() => resolve({ url: apiUrl, source: 'apkmirror-api' }), 200)),
         apkmirror: () => new Promise(() => {}),
         apkeep: async () => ({ url: 'https://apkeep-fast.example/foo.xapk', source: 'apkeep' }),
+        uptodown: stubUptodownFail,
       },
     });
 
