@@ -75,7 +75,7 @@ async function sendDigest(env, loadNotes = releaseNotes, post = fetch, pause = s
 
   const tags = JSON.parse(env.PUBLISHED_TAGS || '[]');
   const planned = JSON.parse(env.MATRIX || '[]').map(({ name }) => name);
-  const publishedApps = new Set(tags.map((tag) => tag.replace(/-v[0-9].*/, '')));
+  const publishedApps = new Set(tags.map((tag) => tag.replace(/-v(?:[0-9]|build-[0-9]).*/, '')));
   const missing = planned.filter((name) => !publishedApps.has(name));
   const failures = Object.entries({ 'Version check': env.CHECK_RESULT, 'Compatibility': env.COMPAT_RESULT,
     'Build': env.BUILD_RESULT, 'Release job': env.PUBLISH_RESULT }).filter(([, result]) => result === 'failure');

@@ -62,8 +62,8 @@ declare -A APP_APKS
 for apk in "$APKS_DIR"/*.apk; do
   [ -f "$apk" ] || continue
   apk_basename="$(basename "$apk" .apk)"
-  # Strip "-v<version>..." suffix to derive the app slug (e.g. "youtube").
-  app_name="$(printf '%s' "$apk_basename" | sed -E 's/-v[0-9].*//')"
+  # Strip "-v<version>..." suffix (including Poweramp's "-vbuild-<num>...") to derive the app slug.
+  app_name="$(printf '%s' "$apk_basename" | sed -E 's/-v([0-9]|build-[0-9]).*//')"
   APP_APKS["$app_name"]+="$apk "
 done
 

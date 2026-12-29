@@ -83,7 +83,8 @@ function lastBuilt(release) {
 function selectTagsToDelete(releases, appName, keepCount) {
   // Escape regex metacharacters so app names containing `.`, `+`, etc. match literally.
   const escaped = String(appName).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const prefix = new RegExp(`^${escaped}-v[0-9]`);
+  // Match `-v<digit>` and Poweramp-style `-vbuild-<digit>` tags without matching longer app slugs.
+  const prefix = new RegExp(`^${escaped}-v(?:[0-9]|build-[0-9])`);
 
   const matches = releases
     .filter((r) => typeof r.tagName === 'string' && prefix.test(r.tagName))
