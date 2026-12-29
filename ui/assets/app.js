@@ -343,6 +343,37 @@ const patchesEditor = new PatchesEditor($('#patches-editor'), $('#patches-warnin
     updateConfigSummary();
     toast('success', `Pinned ${pkg}: ${patchName}.${key} = "${value}". Commit both files together from the Commit bar.`);
   },
+  onAddExtraPatch: (pkg, extraRepo, patchName) => {
+    const cfg = getConfigObject();
+    if (!cfg?.patch_repos?.[pkg]) {
+      toast('error', `App ${pkg} not found in loaded config.json.`);
+      return;
+    }
+    const next = JSON.parse(JSON.stringify(cfg));
+    if (!next.patch_repos[pkg].extra_patches) next.patch_repos[pkg].extra_patches = {};
+    const existing = next.patch_repos[pkg].extra_patches[extraRepo] || [];
+    if (!existing.includes(patchName)) existing.push(patchName);
+    next.patch_repos[pkg].extra_patches[extraRepo] = existing;
+    configEditor.setValue(next);
+    updateConfigSummary();
+    patchesEditor.render();
+    toast('success', `Added "${patchName}" from ${extraRepo} to ${pkg} in config.json.`);
+  },
+  onRemoveExtraPatch: (pkg, extraRepo, patchName) => {
+    const cfg = getConfigObject();
+    if (!cfg?.patch_repos?.[pkg]?.extra_patches?.[extraRepo]) return;
+    const next = JSON.parse(JSON.stringify(cfg));
+    const filtered = next.patch_repos[pkg].extra_patches[extraRepo].filter((n) => n !== patchName);
+    if (filtered.length > 0) next.patch_repos[pkg].extra_patches[extraRepo] = filtered;
+    else delete next.patch_repos[pkg].extra_patches[extraRepo];
+    if (Object.keys(next.patch_repos[pkg].extra_patches).length === 0) {
+      delete next.patch_repos[pkg].extra_patches;
+    }
+    configEditor.setValue(next);
+    updateConfigSummary();
+    patchesEditor.render();
+    toast('info', `Removed "${patchName}" from ${pkg} extra_patches.`);
+  },
 });
 
 $('#patches-mode-visual')?.addEventListener('click', () => {

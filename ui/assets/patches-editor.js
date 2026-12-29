@@ -1,23 +1,90 @@
 /**
  * @file patches-editor.js
  * @description
- * Custom collapsible card editor for `patches.json`.
+ * Custom collapsible card editor for `patches.json`, synchronized in sort order,
+ * collapse behavior, and toolbar layout with `ConfigEditor`.
  *
  * Shape: `{ "owner/repo": { "com.pkg.id": { "Patch name": true|false } } }`
  *
  * Features:
- *   - Displays friendly `display_name` labels from loaded `config.json`.
- *   - Shows inline upstream patch descriptions, `default`, and `universal`
- *     badges loaded from `patch-meta.js`.
- *   - Shows live conflict warnings (duplicate Play Store blockers, conflicting
- *     microG patches, invalid `patch_options`) and a 1-click "Pin MicroG 8" button.
+ *   - Sorted alphabetically by `display_name || name || pkg` (matching Config tab).
+ *   - All app cards collapsed by default, with live app filter, Expand all,
+ *     Collapse all, and inline `+ Add app`.
+ *   - Displays and respects `extra_patches` from `config.json` (e.g. universal
+ *     `MorpheApp/morphe-patches` → `"Disable Play Store updates"`), with
+ *     1-click add/remove helpers.
+ *   - Shows inline upstream patch descriptions, `default`, `universal`, and
+ *     `cloned` badges loaded from `patch-meta.js`, plus conflict guards and
+ *     1-click "Pin MicroG 8".
  */
 
 import { validatePatches } from './validate.js';
 import { analyzeAppPatches } from './patch-meta.js';
 
 // ---------------------------------------------------------------------------
-// 1. PatchesEditor Controller
+// 1. Constants & Pure Helpers
+// ---------------------------------------------------------------------------
+
+const UNIVERSAL_PLAY_STORE_REPO = 'MorpheApp/morphe-patches';
+const UNIVERSAL_PLAY_STORE_PATCH = 'Disable Play Store updates';
+const PLAY_STORE_SHIELD_NAMES = new Set([
+  'disable play store updates',
+  'change version code',
+  'photos play store update shield',
+]);
+
+/**
+ * Flatten `appConfig.extra_patches` into `{ repo, name }[]`.
+ *
+ * @param {object|null} appConfig
+ * @returns {Array<{ repo: string, name: string }>}
+ */
+export function getExtraPatchesList(appConfig) {
+  const extra = appConfig?.extra_patches;
+  if (!extra || typeof extra !== 'object') return [];
+  const list = [];
+  for (const [repo, names] of Object.entries(extra)) {
+    if (!Array.isArray(names)) continue;
+    for (const name of names) {
+      if (typeof name === 'string' && name.trim()) {
+        list.push({ repo, name: name.trim() });
+      }
+    }
+  }
+  return list;
+}
+
+/**
+ * Determine whether an app already has a Play Store update blocker enabled
+ * (either in `patches.json` or in `config.json` `extra_patches`).
+ *
+ * @param {Record<string, boolean>} patches
+ * @param {object|null} appConfig
+ * @returns {boolean}
+ */
+export function hasPlayStoreBlocker(patches = {}, appConfig = null) {
+  if (Object.entries(patches).some(([n, v]) => v === true && PLAY_STORE_SHIELD_NAMES.has(n.toLowerCase()))) {
+    return true;
+  }
+  return getExtraPatchesList(appConfig).some((e) => PLAY_STORE_SHIELD_NAMES.has(e.name.toLowerCase()));
+}
+
+/**
+ * Sort `{ repo, pkg, patches }` entries identically to `ConfigEditor`.
+ *
+ * @param {Array<{ repo: string, pkg: string, patches: object, appConfig: object|null }>} entries
+ * @returns {Array<{ repo: string, pkg: string, patches: object, appConfig: object|null }>}
+ */
+export function sortPatchAppEntries(entries) {
+  return [...entries].sort((a, b) => {
+    const la = (a.appConfig?.display_name || a.appConfig?.name || a.pkg || '').toLowerCase();
+    const lb = (b.appConfig?.display_name || b.appConfig?.name || b.pkg || '').toLowerCase();
+    return la.localeCompare(lb) || a.pkg.localeCompare(b.pkg);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 2. PatchesEditor Controller
 // ---------------------------------------------------------------------------
 
 export class PatchesEditor {
@@ -29,10 +96,14 @@ export class PatchesEditor {
     this.onChange = options.onChange || (() => {});
     this.getConfig = options.getConfig || (() => null);
     this.onPinMicrog8 = options.onPinMicrog8 || null;
+    this.onAddExtraPatch = options.onAddExtraPatch || null;
+    this.onRemoveExtraPatch = options.onRemoveExtraPatch || null;
     this.metaByRepo = {}; // { repo: { tag, patches } }
     this.mode = 'visual'; // 'visual' | 'raw'
     this._rawError = '';
-    this._collapsed = new Set();
+    this._expanded = new Set();
+    this._search = '';
+    this._addingApp = false;
     this._lastValidation = { valid: true, errors: [] };
     this.render();
   }
@@ -108,30 +179,91 @@ export class PatchesEditor {
     return { added, removed, changed };
   }
 
+  _collectEntries() {
+    const entries = [];
+    for (const repo of Object.keys(this.data)) {
+      const apps = this.data[repo] || {};
+      for (const pkg of Object.keys(apps)) {
+        entries.push({
+          repo,
+          pkg,
+          patches: apps[pkg] || {},
+          appConfig: this._appConfigFor(pkg),
+        });
+      }
+    }
+    return sortPatchAppEntries(entries);
+  }
+
   render() {
     this.root.innerHTML = '';
-    const repos = Object.keys(this.data);
-    if (repos.length === 0) {
-      if (this.mode === 'raw') {
-        this._renderRawMode();
-        return;
-      }
-      this.root.innerHTML = '<p class="muted">No apps configured. Load a file or fetch from GitHub to begin.</p>';
-      return;
-    }
+    const entries = this._collectEntries();
     if (this.mode === 'raw') {
       this._renderRawMode();
       return;
     }
-    repos.sort();
-    for (const repo of repos) {
-      const apps = this.data[repo] || {};
-      const appPkgs = Object.keys(apps).sort();
-      for (const pkg of appPkgs) {
-        this.root.appendChild(this._renderApp(repo, pkg, apps[pkg] || {}));
-      }
+    if (entries.length === 0 && !this._addingApp) {
+      this.root.innerHTML = '<p class="muted">No apps configured. Load a file or fetch from GitHub to begin.</p>';
+      return;
     }
-    this.root.appendChild(this._renderAddApp());
+
+    // Apps toolbar (mirrors ConfigEditor)
+    const bar = document.createElement('div');
+    bar.className = 'cfg-apps-bar';
+    bar.innerHTML = `
+      <div class="cfg-apps-title">
+        <h3>Configured Apps</h3>
+        <span class="badge badge-muted">${entries.length}</span>
+      </div>
+      <input type="search" class="cfg-search" placeholder="Filter apps by name, package ID, or repo…" aria-label="Filter apps" value="${escapeHtml(this._search)}" />
+      <div class="cfg-apps-actions">
+        <button class="btn btn-compact" type="button" data-action="expand-all">Expand all</button>
+        <button class="btn btn-compact" type="button" data-action="collapse-all">Collapse all</button>
+        <button class="btn primary btn-compact" type="button" data-action="toggle-add">${this._addingApp ? 'Close' : '+ Add app'}</button>
+      </div>
+    `;
+    this.root.appendChild(bar);
+
+    if (this._addingApp) {
+      this.root.appendChild(this._renderAddApp());
+    }
+
+    const list = document.createElement('div');
+    list.className = 'patches-app-list';
+    const cards = [];
+
+    for (const entry of entries) {
+      const card = this._renderApp(entry.repo, entry.pkg, entry.patches);
+      const searchKey = `${entry.appConfig?.display_name || ''} ${entry.appConfig?.name || ''} ${entry.pkg} ${entry.repo} ${entry.appConfig?.source_package || ''}`.toLowerCase();
+      card.dataset.search = searchKey;
+      if (this._search && !searchKey.includes(this._search.toLowerCase())) {
+        card.hidden = true;
+      }
+      cards.push(card);
+      list.appendChild(card);
+    }
+    this.root.appendChild(list);
+
+    const searchEl = bar.querySelector('.cfg-search');
+    searchEl.addEventListener('input', () => {
+      this._search = searchEl.value;
+      const q = this._search.trim().toLowerCase();
+      for (const card of cards) {
+        card.hidden = Boolean(q && !card.dataset.search.includes(q));
+      }
+    });
+    bar.querySelector('[data-action="expand-all"]').addEventListener('click', () => {
+      for (const e of entries) this._expanded.add(`${e.repo}\u0000${e.pkg}`);
+      this.render();
+    });
+    bar.querySelector('[data-action="collapse-all"]').addEventListener('click', () => {
+      this._expanded.clear();
+      this.render();
+    });
+    bar.querySelector('[data-action="toggle-add"]').addEventListener('click', () => {
+      this._addingApp = !this._addingApp;
+      this.render();
+    });
   }
 
   _renderRawMode() {
@@ -192,30 +324,34 @@ export class PatchesEditor {
 
   _renderApp(repo, pkg, patches) {
     const cardKey = `${repo}\u0000${pkg}`;
+    const isExpanded = this._expanded.has(cardKey);
     const card = document.createElement('div');
-    card.className = 'patches-app';
-    if (this._collapsed.has(cardKey)) card.classList.add('collapsed');
+    card.className = `patches-app${isExpanded ? ' expanded' : ' collapsed'}`;
     card.dataset.repo = repo;
     card.dataset.pkg = pkg;
 
     const appConfig = this._appConfigFor(pkg);
+    const extraList = getExtraPatchesList(appConfig);
     const meta = this.metaByRepo[repo] || null;
     const total = Object.keys(patches).length;
     const offCount = Object.values(patches).filter((v) => v === false).length;
     const displayTitle = appConfig?.display_name || appConfig?.name || pkg;
-    const tagBadge = meta?.tag ? ` <span class="badge badge-muted">${escapeHtml(meta.tag)}</span>` : '';
-    const cloneBadge = appConfig?.source_package ? ' <span class="badge badge-info">cloned</span>' : '';
+
+    const badges = [];
+    if (appConfig?.source_package) badges.push('<span class="badge badge-info">cloned</span>');
+    if (extraList.length > 0) badges.push(`<span class="badge badge-extra">+${extraList.length} extra</span>`);
+    if (meta?.tag) badges.push(`<span class="badge badge-muted">${escapeHtml(meta.tag)}</span>`);
 
     // ── head ──
     const head = document.createElement('div');
     head.className = 'patches-app-head';
     head.setAttribute('role', 'button');
     head.setAttribute('tabindex', '0');
-    head.setAttribute('aria-expanded', card.classList.contains('collapsed') ? 'false' : 'true');
+    head.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
     head.innerHTML = `
       <span class="chevron" aria-hidden="true">▼</span>
       <div class="patches-app-title-wrap">
-        <div class="title">${escapeHtml(displayTitle)}${cloneBadge}${tagBadge}</div>
+        <div class="title">${escapeHtml(displayTitle)}${badges.length ? ` ${badges.join(' ')}` : ''}</div>
         <div class="subtitle">${escapeHtml(pkg)} · ${escapeHtml(repo)}</div>
       </div>
       <span class="counts ${offCount > 0 ? 'counts-has-off' : 'counts-all-on'}">
@@ -223,10 +359,9 @@ export class PatchesEditor {
       </span>
     `;
     const toggleCollapse = () => {
-      const collapsed = card.classList.toggle('collapsed');
-      if (collapsed) this._collapsed.add(cardKey);
-      else this._collapsed.delete(cardKey);
-      head.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      if (this._expanded.has(cardKey)) this._expanded.delete(cardKey);
+      else this._expanded.add(cardKey);
+      this.render();
     };
     head.addEventListener('click', (e) => {
       if (e.target.closest('button')) return;
@@ -240,15 +375,23 @@ export class PatchesEditor {
     });
     card.appendChild(head);
 
+    if (!isExpanded) return card;
+
     // ── body ──
     const body = document.createElement('div');
     body.className = 'patches-app-body';
 
-    // Smart warnings / MicroG 8 hint slot
+    // Smart warnings / MicroG 8 hint / Play Store extra_patches slot
     const hintsSlot = document.createElement('div');
     hintsSlot.className = 'app-hints';
     this._renderHintsInto(hintsSlot, repo, pkg, patches);
     body.appendChild(hintsSlot);
+
+    // Extra patches from config.json (universal Morphe etc.)
+    const extraSlot = document.createElement('div');
+    extraSlot.className = 'extra-patches-box';
+    this._renderExtraPatchesInto(extraSlot, pkg, appConfig, extraList);
+    if (extraList.length > 0) body.appendChild(extraSlot);
 
     // search + bulk
     const controls = document.createElement('div');
@@ -305,7 +448,7 @@ export class PatchesEditor {
     actions.innerHTML = `
       <input type="text" placeholder="Add a patch (exact name as in upstream patches-list.json)…" />
       <button class="btn" type="button">+ Add patch</button>
-      <button class="btn" type="button" data-action="remove-app">Remove app</button>
+      <button class="btn btn-danger" type="button" data-action="remove-app">Remove app</button>
     `;
     const addInput = actions.querySelector('input');
     const addBtn = actions.querySelector('button:not([data-action])');
@@ -329,6 +472,7 @@ export class PatchesEditor {
       if (!confirm(`Remove ${pkg} entirely? (You can re-add it later from upstream.)`)) return;
       delete this.data[repo][pkg];
       if (Object.keys(this.data[repo]).length === 0) delete this.data[repo];
+      this._expanded.delete(cardKey);
       this.render();
       this.onChange();
     });
@@ -336,6 +480,36 @@ export class PatchesEditor {
     body.appendChild(actions);
     card.appendChild(body);
     return card;
+  }
+
+  _renderExtraPatchesInto(container, pkg, appConfig, extraList) {
+    container.innerHTML = '';
+    const title = document.createElement('div');
+    title.className = 'extra-patches-head';
+    title.innerHTML = '<span>Extra patches active via <code>config.json</code></span>';
+    container.appendChild(title);
+
+    const list = document.createElement('div');
+    list.className = 'extra-patches-list';
+    for (const item of extraList) {
+      const chip = document.createElement('div');
+      chip.className = 'extra-patch-chip';
+      const label = document.createElement('span');
+      label.innerHTML = `<strong>${escapeHtml(item.name)}</strong> <span class="badge badge-extra">extra_patches</span> <code class="extra-patch-repo">${escapeHtml(item.repo)}</code>`;
+      chip.appendChild(label);
+
+      if (this.onRemoveExtraPatch && appConfig) {
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'btn btn-compact btn-subtle';
+        rm.textContent = 'Remove';
+        rm.title = `Remove ${item.name} from config.json extra_patches`;
+        rm.addEventListener('click', () => this.onRemoveExtraPatch(pkg, item.repo, item.name));
+        chip.appendChild(rm);
+      }
+      list.appendChild(chip);
+    }
+    container.appendChild(list);
   }
 
   _renderHintsInto(container, repo, pkg, patches) {
@@ -364,12 +538,38 @@ export class PatchesEditor {
       msg.textContent = `"${microgSuggestion.patchName}" supports MicroG 8 via patch_options.${microgSuggestion.key}.`;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'btn';
+      btn.className = 'btn btn-compact';
       btn.textContent = 'Pin MicroG 8';
       btn.addEventListener('click', () => {
         this.onPinMicrog8(pkg, microgSuggestion.patchName, microgSuggestion.key, microgSuggestion.value);
         this._renderHintsInto(container, repo, pkg, patches);
       });
+      row.appendChild(msg);
+      row.appendChild(btn);
+      container.appendChild(row);
+    }
+
+    // Offer universal Morphe "Disable Play Store updates" when a non-cloned app
+    // has no Play Store blocker enabled and doesn't use additional_patch_repos.
+    const isCloned = Boolean(appConfig?.source_package);
+    const canAddUniversal = Boolean(
+      this.onAddExtraPatch &&
+      appConfig &&
+      !isCloned &&
+      !appConfig.additional_patch_repos &&
+      !hasPlayStoreBlocker(patches, appConfig) &&
+      repo.toLowerCase() !== UNIVERSAL_PLAY_STORE_REPO.toLowerCase(),
+    );
+    if (canAddUniversal) {
+      const row = document.createElement('div');
+      row.className = 'alert info hint-compact hint-action';
+      const msg = document.createElement('span');
+      msg.textContent = `No Play Store update blocker active for this non-cloned app. You can add "${UNIVERSAL_PLAY_STORE_PATCH}" from ${UNIVERSAL_PLAY_STORE_REPO} via extra_patches.`;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-compact';
+      btn.textContent = '+ Disable Play Store updates';
+      btn.addEventListener('click', () => this.onAddExtraPatch(pkg, UNIVERSAL_PLAY_STORE_REPO, UNIVERSAL_PLAY_STORE_PATCH));
       row.appendChild(msg);
       row.appendChild(btn);
       container.appendChild(row);
@@ -443,25 +643,41 @@ export class PatchesEditor {
 
   _renderAddApp() {
     const card = document.createElement('div');
-    card.className = 'patches-app';
-    card.style.borderStyle = 'dashed';
+    card.className = 'cfg-card cfg-add-card';
     card.innerHTML = `
-      <div class="patches-app-body" style="padding: 0.75rem;">
-        <strong>Add an app to <code>patches.json</code></strong>
-        <p class="muted small">Paste the <code>owner/repo</code> slug and the Android package id. Existing apps aren't overwritten.</p>
-        <div class="patches-controls">
-          <input type="text" placeholder="owner/repo (e.g. MorpheApp/morphe-patches)" id="new-repo" />
-          <input type="text" placeholder="com.example.package" id="new-pkg" />
-          <button class="btn primary" type="button" id="new-app-add">Add</button>
+      <div class="cfg-card-head">
+        <div>
+          <h3>Add App to <code>patches.json</code></h3>
+          <p class="cfg-card-sub">Paste the <code>owner/repo</code> slug and the Android package ID. Existing apps aren't overwritten.</p>
         </div>
       </div>
+      <div class="cfg-grid cfg-grid-2">
+        <label class="cfg-field">
+          <span class="cfg-field-label">Patch repo *</span>
+          <input type="text" placeholder="owner/repo (e.g. MorpheApp/morphe-patches)" id="new-repo" />
+        </label>
+        <label class="cfg-field">
+          <span class="cfg-field-label">Package ID *</span>
+          <input type="text" placeholder="com.example.package" id="new-pkg" />
+        </label>
+      </div>
+      <div class="cfg-add-foot">
+        <button class="btn" type="button" id="new-app-cancel">Cancel</button>
+        <button class="btn primary" type="button" id="new-app-add">Add app</button>
+      </div>
     `;
+    card.querySelector('#new-app-cancel').addEventListener('click', () => {
+      this._addingApp = false;
+      this.render();
+    });
     card.querySelector('#new-app-add').addEventListener('click', () => {
       const repo = card.querySelector('#new-repo').value.trim();
       const pkg = card.querySelector('#new-pkg').value.trim();
       if (!repo || !pkg) return;
       if (!this.data[repo]) this.data[repo] = {};
       if (!this.data[repo][pkg]) this.data[repo][pkg] = {};
+      this._addingApp = false;
+      this._expanded.add(`${repo}\u0000${pkg}`);
       this.render();
       this.onChange();
     });
@@ -495,7 +711,7 @@ export class PatchesEditor {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Rendering & Interaction Helpers
+// 3. Rendering & Interaction Helpers
 // ---------------------------------------------------------------------------
 
 function escapeHtml(s) {
