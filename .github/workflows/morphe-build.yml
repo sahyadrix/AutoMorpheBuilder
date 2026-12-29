@@ -348,8 +348,12 @@ jobs:
           path: /usr/local/bin
         continue-on-error: true
 
+      # Match the 3-app auto-hybrid gate in check-versions so 1-2 app runs skip
+      # downloading an artifact that was never uploaded.
       - name: Restore pre-downloaded APKs from check-versions
-        if: vars.PRE_DOWNLOAD != 'off'
+        if: >-
+          vars.PRE_DOWNLOAD != 'off' &&
+          fromJSON(needs.check-versions.outputs.matrix-include)[2] != null
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: pre-downloaded-apks
@@ -781,6 +785,8 @@ jobs:
       # Keep only the single newest `apk-<appId>-*` cache entry per app so older
       # versions (e.g. after a patch repo version bump) are deleted automatically
       # and shared caches (Playwright, apkeep, .mpp, apk-urls) stay protected.
+      # Uses `sub("-[0-9].*$"; "")` instead of `split("-")[1]` so hyphenated app IDs
+      # (e.g. `image-date-fixer`) are grouped accurately.
       - name: Prune stale APK caches (keep 1 per app)
         if: always()
         env:
@@ -789,7 +795,7 @@ jobs:
           gh cache list --json id,key,lastAccessedAt --limit 500 \
             | jq -r '
                 map(select(.key | startswith("apk-")))
-                | group_by(.key | split("-")[1])
+                | group_by(.key | sub("-[0-9].*$"; ""))
                 | map(sort_by(.lastAccessedAt) | reverse | .[1:][])
                 | .[].id
               ' \
