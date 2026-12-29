@@ -363,6 +363,7 @@
       "Fix Google sign-in": true,
       "Floating navigation bar": true,
       "GmsCore support": true,
+      "Hide Buy and Sell bar": true,
       "Hide Community tab": true,
       "Hide Minds and Ideas tabs": true,
       "Hide ads": true,
@@ -372,10 +373,12 @@
       "Hide watchlist bar": true,
       "Material You colors": true,
       "Override certificate pinning": false,
+      "Remove rating prompt": true,
       "Show Ultimate badge": true,
       "Skip chart tour": true,
       "Skip sign-up screen": true,
       "Spoof signature": true,
+      "Start tab": true,
       "Unlock chart features": true
     },
     "ch.protonvpn.android": {
@@ -385,6 +388,7 @@
       "Disable telemetry": true,
       "Enable guest mode": true,
       "Floating navigation bar": true,
+      "Hide real IP address": true,
       "Hide update and feedback prompts": true,
       "Hide upgrade promotions": true,
       "Material 3 switches": true,
