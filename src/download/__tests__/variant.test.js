@@ -1,7 +1,21 @@
 'use strict';
 
+/**
+ * @file variant.test.js
+ * @description Unit tests for APKMirror variant priority ordering and selection.
+ *
+ * Priority layout (arch outer loop, DPI inner loop):
+ *   0–9   : arm64-v8a (5 DPIs × APK/BUNDLE)
+ *   10–19 : universal (5 DPIs × APK/BUNDLE)
+ *   20–24 : noarch    (5 DPIs × APK only)
+ */
+
 const cheerio = require('../html');
 const { buildVariantPriorities, selectVariant, minAndroid } = require('../variant');
+
+// ---------------------------------------------------------------------------
+// Test HTML Helpers
+// ---------------------------------------------------------------------------
 
 function makeRowHtml(row) {
   return `
@@ -17,47 +31,50 @@ function makePageHtml(rows) {
   return `<html><body><div class="listDetails">${rows.map(makeRowHtml).join('')}</div></body></html>`;
 }
 
+// ---------------------------------------------------------------------------
+// Test Suites
+// ---------------------------------------------------------------------------
+
 describe('download/variant', () => {
   describe('buildVariantPriorities', () => {
-    test('preferred_arch is first priority as APK', () => {
+    test('preferred_arch nodpi APK is first priority', () => {
       const priorities = buildVariantPriorities('arm64-v8a');
       expect(priorities[0]).toEqual({ arch: 'arm64-v8a', dpi: 'nodpi', type: 'APK' });
     });
 
-    test('universal APK is third priority', () => {
+    test('universal nodpi APK comes after all arm64-v8a tiers', () => {
       const priorities = buildVariantPriorities('arm64-v8a');
-      expect(priorities[2]).toEqual({ arch: 'universal', dpi: 'nodpi', type: 'APK' });
+      expect(priorities[10]).toEqual({ arch: 'universal', dpi: 'nodpi', type: 'APK' });
     });
 
-    test('noarch APK is fifth priority', () => {
+    test('noarch nodpi APK comes after all universal tiers', () => {
       const priorities = buildVariantPriorities('arm64-v8a');
-      expect(priorities[4]).toEqual({ arch: 'noarch', dpi: 'nodpi', type: 'APK' });
+      expect(priorities[20]).toEqual({ arch: 'noarch', dpi: 'nodpi', type: 'APK' });
     });
 
-    test('returns 25 priorities total (5 arch/type combos × 5 DPIs)', () => {
-      // 5 DPIs × 5 arch/type combos per DPI (preferredArch APK,
-      // preferredArch BUNDLE, universal APK, universal BUNDLE, noarch APK)
-      // = 25. noarch skips the BUNDLE entry, so 4 BUNDLE + 5 APK per tier.
+    test('returns 25 priorities total (5 DPIs × 5 arch/type combos)', () => {
+      // arm64-v8a: 10 (5 DPIs × APK + BUNDLE)
+      // universal: 10 (5 DPIs × APK + BUNDLE)
+      // noarch:     5 (5 DPIs × APK only)
       expect(buildVariantPriorities('arm64-v8a')).toHaveLength(25);
     });
 
-    test('order within a DPI tier: preferred APK, preferred BUNDLE, universal APK, universal BUNDLE, noarch APK', () => {
+    test('order within preferred arch walks DPI tiers from nodpi to 120-640dpi', () => {
       const priorities = buildVariantPriorities('arm64-v8a');
-      // Take the first tier (nodpi) and verify the inner-loop order.
-      const tier = priorities.slice(0, 5);
-      expect(tier).toEqual([
+      const firstTwoDpiTiers = priorities.slice(0, 4);
+
+      expect(firstTwoDpiTiers).toEqual([
         { arch: 'arm64-v8a', dpi: 'nodpi', type: 'APK' },
         { arch: 'arm64-v8a', dpi: 'nodpi', type: 'BUNDLE' },
-        { arch: 'universal', dpi: 'nodpi', type: 'APK' },
-        { arch: 'universal', dpi: 'nodpi', type: 'BUNDLE' },
-        { arch: 'noarch', dpi: 'nodpi', type: 'APK' },
+        { arch: 'arm64-v8a', dpi: '120-640dpi', type: 'APK' },
+        { arch: 'arm64-v8a', dpi: '120-640dpi', type: 'BUNDLE' },
       ]);
     });
 
-    test('outer loop is the DPI tier', () => {
+    test('outer loop is architecture', () => {
       const priorities = buildVariantPriorities('arm64-v8a');
-      // The 6th entry starts the next DPI tier.
-      expect(priorities[5]).toEqual({ arch: 'arm64-v8a', dpi: '120-640dpi', type: 'APK' });
+      // Index 10 starts the universal arch block after all 10 arm64-v8a entries.
+      expect(priorities[10]).toEqual({ arch: 'universal', dpi: 'nodpi', type: 'APK' });
     });
   });
 
@@ -69,8 +86,8 @@ describe('download/variant', () => {
       ]);
       const $ = cheerio.load(html);
       const priorities = buildVariantPriorities('arm64-v8a');
-      // The nodpi APK is priority 0 and exists in the table, so it
-      // wins before any later entry.
+
+      // The nodpi APK is priority 0 and exists in the table, so it wins first.
       expect(selectVariant($, priorities)).toBe('/apk/arm64-apk-nodpi/');
     });
 
@@ -81,8 +98,7 @@ describe('download/variant', () => {
       ]);
       const $ = cheerio.load(html);
       const priorities = buildVariantPriorities('arm64-v8a');
-      // Skip preferred APK (no row), skip preferred BUNDLE (no row),
-      // skip universal APK (no row) → pick universal BUNDLE.
+
       expect(selectVariant($, priorities)).toBe('/apk/universal-bundle-nodpi/');
     });
 
@@ -91,7 +107,7 @@ describe('download/variant', () => {
         { arch: 'x86', dpi: 'nodpi', type: 'APK', href: '/apk/x86-apk/' },
       ]);
       const $ = cheerio.load(html);
-      // Ask for arm64-v8a; x86 doesn't match any priority.
+
       expect(() => selectVariant($, buildVariantPriorities('arm64-v8a'))).toThrow(
         /No matching variant found on APKMirror\. Available: x86\/nodpi\/APK/,
       );
@@ -99,11 +115,11 @@ describe('download/variant', () => {
 
     test('skips anchor-only links (href contains #)', () => {
       const html = makePageHtml([
-        // The variant row link is #foo, the parent <a href="/apk/..."> is
-        // absent. Per the implementation, href.includes('#') → skip.
+        // Per the implementation, href.includes('#') is skipped.
         { arch: 'arm64-v8a', dpi: 'nodpi', type: 'APK', href: '#sidebar' },
       ]);
       const $ = cheerio.load(html);
+
       expect(() => selectVariant($, buildVariantPriorities('arm64-v8a'))).toThrow(
         /Available: none/,
       );
@@ -114,6 +130,7 @@ describe('download/variant', () => {
         { name: 'APK + bundle', arch: 'arm64-v8a', dpi: 'nodpi', type: 'BUNDLE', href: '/apk/arm64-bundle/' },
       ]);
       const $ = cheerio.load(html);
+
       // After falling through the APK slots, the BUNDLE slot picks it up.
       expect(selectVariant($, buildVariantPriorities('arm64-v8a'))).toBe('/apk/arm64-bundle/');
     });
@@ -134,6 +151,7 @@ describe('download/variant', () => {
         { arch: 'arm64-v8a', dpi: 'nodpi', minver: 'Android 11+', href: '/apk/new/' },
         { arch: 'arm64-v8a', dpi: 'nodpi', minver: 'Android 10+', href: '/apk/mid/' },
       ]);
+
       expect(selectVariant(cheerio.load(html), buildVariantPriorities('arm64-v8a'))).toBe('/apk/new/');
     });
 
@@ -142,6 +160,7 @@ describe('download/variant', () => {
         { arch: 'universal', dpi: 'nodpi', minver: 'Android 14+', href: '/apk/universal/' },
         { arch: 'arm64-v8a', dpi: 'nodpi', minver: 'Android 9.0+', href: '/apk/arm64/' },
       ]);
+
       expect(selectVariant(cheerio.load(html), buildVariantPriorities('arm64-v8a'))).toBe('/apk/arm64/');
     });
   });
