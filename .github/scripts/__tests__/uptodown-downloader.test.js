@@ -4,7 +4,8 @@
  * @file uptodown-downloader.test.js
  * @description
  * Unit tests for `.github/scripts/uptodown-downloader.js`.
- * Covers config lookup (`getUptodownUrl`), direct HTML resolution,
+ * Covers config lookup (`getUptodownUrl`), dynamic app discovery
+ * (`parseSearchBaseUrl`, `discoverUptodownUrl`), direct HTML resolution,
  * mocked Cloudflare solver fallback, missing-version error handling,
  * and an isolated smoke check exercising the real `cf_get.js` integration.
  */
@@ -25,7 +26,12 @@ jest.mock('../cf_get', () => ({
 
 const { loadConfig } = require('../../../src/download/config');
 const { isChallenge, fetchFromSolverHtml } = require('../cf_get');
-const { getUptodownUrl, resolveUptodownUrl } = require('../uptodown-downloader');
+const {
+  getUptodownUrl,
+  parseSearchBaseUrl,
+  discoverUptodownUrl,
+  resolveUptodownUrl,
+} = require('../uptodown-downloader');
 
 // ---------------------------------------------------------------------------
 // Shared Constants & Helpers
@@ -107,6 +113,52 @@ describe('uptodown-downloader', () => {
   });
 
   // -------------------------------------------------------------------------
+  // Dynamic Discovery (`parseSearchBaseUrl` & `discoverUptodownUrl`)
+  // -------------------------------------------------------------------------
+
+  test('parseSearchBaseUrl prefers exact packageId match over first result', () => {
+    const searchHtml = `
+      <div class="item">
+        <a href="https://generic-app.en.uptodown.com/android">Generic App</a>
+      </div>
+      <div class="item">
+        <a href="${TEST_BASE_URL}">Example App</a>
+        <span>${TEST_PACKAGE_ID}</span>
+      </div>
+    `;
+    expect(parseSearchBaseUrl(searchHtml, TEST_PACKAGE_ID)).toBe(TEST_BASE_URL);
+  });
+
+  test('parseSearchBaseUrl falls back to first Uptodown link when no exact match', () => {
+    const searchHtml = `
+      <div class="item">
+        <a href="https://first-result.en.uptodown.com/android/versions">First Result</a>
+      </div>
+    `;
+    expect(parseSearchBaseUrl(searchHtml, TEST_PACKAGE_ID)).toBe(
+      'https://first-result.en.uptodown.com/android',
+    );
+  });
+
+  test('parseSearchBaseUrl returns null when no Uptodown links exist', () => {
+    expect(parseSearchBaseUrl('<html><body>No results</body></html>', TEST_PACKAGE_ID)).toBeNull();
+  });
+
+  test('discoverUptodownUrl searches by packageId and falls back to app name', async () => {
+    global.fetch
+      .mockResolvedValueOnce(mockResponse('<html>No results</html>'))
+      .mockResolvedValueOnce(
+        mockResponse(`<div class="item"><a href="${TEST_BASE_URL}">Example App</a></div>`),
+      );
+
+    const found = await discoverUptodownUrl(TEST_PACKAGE_ID, 'Example App');
+    expect(found).toBe(TEST_BASE_URL);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(global.fetch.mock.calls[0][0]).toContain(encodeURIComponent(TEST_PACKAGE_ID));
+    expect(global.fetch.mock.calls[1][0]).toContain(encodeURIComponent('Example App'));
+  });
+
+  // -------------------------------------------------------------------------
   // Resolution & Fallback (`resolveUptodownUrl`)
   // -------------------------------------------------------------------------
 
@@ -132,6 +184,34 @@ describe('uptodown-downloader', () => {
       source: 'uptodown',
     });
     expect(fetchFromSolverHtml).not.toHaveBeenCalled();
+  });
+
+  test('resolveUptodownUrl discovers URL dynamically when uptodown_url is omitted', async () => {
+    loadConfig.mockReturnValue({ patch_repos: {} });
+
+    const searchHtml = `<div class="item"><a href="${TEST_BASE_URL}">${TEST_PACKAGE_ID}</a></div>`;
+    const versionsHtml = `<div data-url="${TEST_BASE_URL}/download/12345"><span class="version">1.2.3</span></div>`;
+    const downloadPageHtml = '<button id="detail-download-button" data-url="abc123token">Download</button>';
+
+    global.fetch
+      .mockResolvedValueOnce(mockResponse(searchHtml))
+      .mockResolvedValueOnce(mockResponse(versionsHtml))
+      .mockResolvedValueOnce(mockResponse(downloadPageHtml));
+
+    const result = await resolveUptodownUrl(TEST_PACKAGE_ID, '1.2.3');
+    expect(result).toEqual({
+      url: 'https://dw.uptodown.net/dwn/abc123token',
+      source: 'uptodown',
+    });
+  });
+
+  test('resolveUptodownUrl throws when neither config nor search locates app', async () => {
+    loadConfig.mockReturnValue({ patch_repos: {} });
+    global.fetch.mockResolvedValueOnce(mockResponse('<html><body>No results</body></html>'));
+
+    await expect(resolveUptodownUrl(TEST_PACKAGE_ID, '1.2.3')).rejects.toThrow(
+      /Could not locate Uptodown page/,
+    );
   });
 
   test('resolveUptodownUrl falls back to cf-solver on challenge', async () => {
