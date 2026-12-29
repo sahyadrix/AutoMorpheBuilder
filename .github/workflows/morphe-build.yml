@@ -303,7 +303,9 @@ jobs:
 
     strategy:
       fail-fast: false
-      max-parallel: 10
+      # Run most of the 20-app matrix in one wave (GitHub Free allows 20 concurrent
+      # ubuntu-hosted jobs). Pre-downloaded apps skip external downloads entirely.
+      max-parallel: 15
       matrix:
         include: ${{ fromJSON(needs.check-versions.outputs.matrix-include) }}
 

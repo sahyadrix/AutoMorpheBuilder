@@ -125,7 +125,7 @@
         },
         "pin_version": {
           "type": "string",
-          "pattern": "^\\d+(\\.\\d+)+$",
+          "pattern": "^(?:build-\\d+(?:-[A-Za-z0-9._-]+)?|\\d+(?:\\.\\d+)+(?:[a-z]\\d+)?)$",
           "description": "Optional. Numeric APK version pin that bypasses morphe-supported resolution."
         },
         "pin_patch_tag": {

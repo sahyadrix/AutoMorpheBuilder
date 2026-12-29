@@ -414,10 +414,12 @@ describe('validateConfig — per-app entry', () => {
 });
 
 describe('regex sanity (PIN_VERSION_RE / PIN_TAG_RE / etc.)', () => {
-  test('PIN_VERSION_RE accepts 2- and 4-segment versions', () => {
+  test('PIN_VERSION_RE accepts dotted, KWGT, and Poweramp versions while rejecting -rc', () => {
     expect(PIN_VERSION_RE.test('24.3')).toBe(true);
     expect(PIN_VERSION_RE.test('20.44.38')).toBe(true);
     expect(PIN_VERSION_RE.test('26.07.27')).toBe(true);
+    expect(PIN_VERSION_RE.test('3.82b621115')).toBe(true);
+    expect(PIN_VERSION_RE.test('build-1035-bundle-play')).toBe(true);
     expect(PIN_VERSION_RE.test('20.44.38-rc')).toBe(false);
   });
 

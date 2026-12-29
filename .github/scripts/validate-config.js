@@ -127,7 +127,10 @@ const NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
 const PACKAGE_ID_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
 
 /** Numeric `X[.Y[.Z...]]` — what `pin_version` should look like. */
-const PIN_VERSION_RE = /^\d+(\.\d+)+$/;
+/** Digits + dots (e.g. `20.44.38`), optional Kustom-style build letter suffix
+ * (e.g. `3.82b621115`), or Poweramp-style `build-<num>-...` tokens (e.g.
+ * `build-1035-bundle-play`). Keeps arbitrary `-rc` prerelease suffixes rejected. */
+const PIN_VERSION_RE = /^(?:build-\d+(?:-[A-Za-z0-9._-]+)?|\d+(?:\.\d+)+(?:[a-z]\d+)?)$/;
 
 /** `v` followed by digits + dots, OR just digits + dots. Matches both
  * `v1.18.3` and `1.18.3`. The leading `v` is optional because some

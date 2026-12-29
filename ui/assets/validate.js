@@ -18,7 +18,9 @@ export const PATCH_SOURCE_FORMAT = 'GitHub owner/repo, GitLab gitlab:group[/subg
 const RE_SLUG         = /^[a-z0-9][a-z0-9-]*$/;
 const RE_OWNER_REPO   = /^[^/\s]+\/[^/\s]+$/;
 const RE_BRANCH       = /^[A-Za-z0-9._/-]+$/;
-const RE_PIN_VERSION  = /^\d+(\.\d+)+$/;
+// Mirrors PIN_VERSION_RE in .github/scripts/validate-config.js (supports dotted,
+// Kustom-style `3.82b621115`, and Poweramp-style `build-1035-bundle-play` tokens).
+const RE_PIN_VERSION  = /^(?:build-\d+(?:-[A-Za-z0-9._-]+)?|\d+(?:\.\d+)+(?:[a-z]\d+)?)$/;
 const RE_PIN_TAG      = /^v?\d+(\.\d+)+([-.+][\w.-]+)?$/;
 const RE_URI          = /^https?:\/\/\S+$/;
 
@@ -139,7 +141,7 @@ export function validateApp(app, path, errors) {
   }
   if ('pin_version' in app && app.pin_version != null) {
     if (!RE_PIN_VERSION.test(String(app.pin_version))) {
-      err(errors, `${path}.pin_version`, `must match ${RE_PIN_VERSION} (e.g. "20.44.38")`);
+      err(errors, `${path}.pin_version`, `must match ${RE_PIN_VERSION} (e.g. "20.44.38", "3.82b621115", or "build-1035-bundle-play")`);
     }
   }
   if ('pin_patch_tag' in app && app.pin_patch_tag != null) {

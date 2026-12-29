@@ -93,3 +93,12 @@ test('Telegram changelog mode accepts summary and full, but rejects other values
     assert.ok(errors.some((e) => e.path === 'telegram_changelog'));
   }
 });
+
+test('pin_version accepts dotted, KWGT, and Poweramp formats while rejecting -rc', () => {
+  for (const pin of ['24.3', '20.44.38', '3.82b621115', 'build-1035-bundle-play']) {
+    assert.equal(validateConfig(config({ pin_version: pin })).valid, true);
+  }
+  for (const bad of ['20.44.38-rc', '20,44,38', 'latest']) {
+    assert.ok(validateConfig(config({ pin_version: bad })).errors.some((e) => e.path.endsWith('.pin_version')));
+  }
+});
