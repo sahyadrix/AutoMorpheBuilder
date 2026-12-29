@@ -224,3 +224,14 @@ package subdirectories. Per-app artifact delivery, lazy APKEditor provisioning,
 and cancellation/reuse of losing resolver results remain follow-up optimizations;
 the current source priority is preserved. Resolver API requests and curl downloads
 have explicit deadlines, and APKMirror curl requests no longer block Node's event loop.
+
+## Integrated Configuration UI (`ui/`)
+
+A zero-build static editor lives under `ui/` and is deployed to GitHub Pages by
+`.github/workflows/pages.yml` whenever `ui/**`, `schemas/config.schema.json`, or
+`.github/workflows/pages.yml` changes. See [ui/README.md](../ui/README.md) for
+shortcuts, local preview instructions, and module layout.
+
+- **Client-side only:** Visitors sign in with their own fine-grained GitHub PAT (`Contents: Read and write`, optional `Actions: Read and write`), stored in `sessionStorage` by default and sent only to `api.github.com`.
+- **Atomic dual-file commits:** `ui/assets/auth.js` (`commitFiles` / `pushAsPR`) bundles modified `patches.json` and `config.json` into a single Git Data API commit (1 CI run, 1 CodeQL run) or opens a pull request.
+- **Shared logo mirror:** Because GitHub Pages publishes only `ui/`, `ui/assets/logo-hd.png` stays byte-identical to root `assets/logo-hd.png`, enforced by `ui/test/ui-smoke.test.mjs` (`npm run test:ui`).

@@ -147,6 +147,13 @@ export async function ghFetch(path, token, init = {}) {
 // 3. Atomic Dual-File Commit & Pull Request Helpers
 // ---------------------------------------------------------------------------
 
+/**
+ * Percent-encode each segment of a Git branch name while preserving `/`
+ * separators required by GitHub's `/git/ref/heads/...` endpoints.
+ *
+ * @param {string} branch
+ * @returns {string}
+ */
 function encodeBranchPath(branch) {
   return String(branch || '').split('/').map(encodeURIComponent).join('/');
 }

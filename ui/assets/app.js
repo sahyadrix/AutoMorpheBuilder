@@ -658,6 +658,11 @@ $('#config-copy').addEventListener('click', async () => {
 // 4. Dirty Tracking, Auth UI, Status Strip & Atomic Save Flow
 // ---------------------------------------------------------------------------
 
+/**
+ * Return true when `patches.json` differs canonically from its loaded baseline.
+ *
+ * @returns {boolean}
+ */
 function isPatchesDirty() {
   const data = patchesEditor.getData();
   if (Object.keys(data).length === 0) return false;
@@ -669,6 +674,11 @@ function isPatchesDirty() {
   }
 }
 
+/**
+ * Return true when `config.json` differs canonically from its loaded baseline.
+ *
+ * @returns {boolean}
+ */
 function isConfigDirty() {
   const cObj = getConfigObject();
   if (!cObj || typeof cObj !== 'object' || Object.keys(cObj).length === 0) return false;
@@ -680,6 +690,11 @@ function isConfigDirty() {
   }
 }
 
+/**
+ * Collect all modified JSON documents ready to bundle into one atomic commit.
+ *
+ * @returns {Record<string, string>}
+ */
 function collectChangedFiles() {
   const files = {};
   if (isPatchesDirty()) {
@@ -691,6 +706,10 @@ function collectChangedFiles() {
   return files;
 }
 
+/**
+ * Synchronize dirty-state indicators across tab dots, the sticky nav button,
+ * per-tab save buttons, and the floating Atomic Commit Dock.
+ */
 function syncDirtyState() {
   const pDirty = isPatchesDirty();
   const cDirty = isConfigDirty();
@@ -923,6 +942,17 @@ async function renderStatusStrip() {
   addPill('dot-accent', 'Next builds: 07:25 AM / 03:25 PM / 11:25 PM IST');
 }
 
+/**
+ * Open the atomic commit / pull-request modal and resolve with the user's
+ * submission options, or `null` if cancelled/dismissed.
+ *
+ * @param {object} opts
+ * @param {string} opts.defaultRepo
+ * @param {string} opts.defaultBranch
+ * @param {string} opts.defaultTitle
+ * @param {string[]} opts.fileList
+ * @returns {Promise<object|null>}
+ */
 function openSaveModal({ defaultRepo, defaultBranch, defaultTitle, fileList }) {
   return new Promise((resolve) => {
     const dlg = $('#save-modal');

@@ -12,6 +12,8 @@ Every authoritative file in the repo, with its role. When information conflicts,
 - `.github/workflows/update-patches.yml` — patch metadata updates from upstream patch repos.
 - `.github/workflows/ci.yml` — continuous integration (PR + main gate).
 - `.github/workflows/codeql.yml` — security analysis.
+- `.github/workflows/pages.yml` — deploys the integrated static UI (`ui/`) to GitHub Pages.
+- `ui/` — zero-build browser configuration editor (see `ui/README.md`).
 - Workflow performance and safety decisions are recorded in `docs/workflow-optimization.md`; CI uses one shared validation job and cached npm downloads.
 - `.github/dependabot.yml` groups CodeQL action steps so `init` and `analyze` upgrade together (mismatched versions fail analysis).
 - `README.md` — project overview.
@@ -52,7 +54,8 @@ The repo mixes hand-curated and workflow-generated content. Treat the categories
 - **Scripts (Node.js)**: `.github/scripts/*.js` — downloaders, validators, release helpers, installer scripts.
 - **Scripts (shell pipeline)**: `.github/scripts/pipeline/*.sh` plus shared helpers in `.github/scripts/pipeline/lib/`. Each `<step>.sh` corresponds to one workflow step.
 - **Scripts (CLI orchestrators)**: `scripts/*.js` — thin entry points that wire `node_modules` (ajv etc.) into the pure logic in `.github/scripts/`. `scripts/generate-readme-tables.js` regenerates the "Releases & Obtainium" table in `README.md` from `config.json` `patch_repos`.
-- **Tests**: `.github/scripts/__tests__/*.test.js` — Jest unit tests for pure helpers and CLI wrappers.
+- **Tests**: `.github/scripts/__tests__/*.test.js` — Jest unit tests for pure helpers and CLI wrappers; `ui/test/*.test.mjs` — Node built-in tests (`npm run test:ui`) for the integrated browser UI.
+- **Integrated UI**: `ui/` (`index.html`, `assets/*.{js,css,png}`, `README.md`) — deployed via `.github/workflows/pages.yml`. `ui/assets/logo-hd.png` mirrors root `assets/logo-hd.png` (enforced by `ui/test/ui-smoke.test.mjs`).
 - **Config**: `config.json`, `patches.json`, `eslint.config.js` (lints `.github/scripts/`, `src/` and `scripts/`).
 - **Docs**: `docs/{configuration,architecture,troubleshooting,release-process}.md` plus `README.md`, `SETUP.md`, `AGENTS.md`.
 - **Community**: `CONTRIBUTING.md`, `SECURITY.md`, `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md`, `.github/CODEOWNERS`.
@@ -77,6 +80,7 @@ Run these before every commit. `npm run check` runs the full chain (lint + test 
 npm ci
 npm run lint
 npm test
+npm run test:ui
 npm run validate:config
 npm run check:readme        # checks the generated Releases & Obtainium table without writing
 ```

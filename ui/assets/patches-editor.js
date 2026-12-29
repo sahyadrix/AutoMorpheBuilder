@@ -16,6 +16,10 @@
 import { validatePatches } from './validate.js';
 import { analyzeAppPatches } from './patch-meta.js';
 
+// ---------------------------------------------------------------------------
+// 1. PatchesEditor Controller
+// ---------------------------------------------------------------------------
+
 export class PatchesEditor {
   constructor(rootEl, warningsEl, options = {}) {
     this.root = rootEl;
@@ -420,7 +424,9 @@ export class PatchesEditor {
   validate() { return this._validate(); }
 }
 
-// ───── helpers ─────
+// ---------------------------------------------------------------------------
+// 2. Rendering & Interaction Helpers
+// ---------------------------------------------------------------------------
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
