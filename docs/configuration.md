@@ -2,7 +2,7 @@
 
 Every field in `config.json`, with type, required-ness, default, example, and validation rules. The current default file is shown at the bottom of this document.
 
-For browser-based editing, use [AutoMorpheBuilder UI](https://nxn94.github.io/AutoMorpheBuilder-UI/), then download and commit the changed JSON files to your fork. The repository schema and `npm run validate:config` remain authoritative; never put secrets into config files.
+For browser-based editing, use [AutoMorpheBuilder UI](https://sahyadrix.github.io/AutoMorpheBuilder/), then download or commit the changed JSON files (via a fine-grained PAT) to your fork. The repository schema and `npm run validate:config` remain authoritative; never put secrets into config files.
 
 ## Top-level shape
 

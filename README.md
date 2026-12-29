@@ -23,7 +23,7 @@ Forking for personal use is encouraged. Add or remove apps by editing `config.js
 
 ## Browser configuration UI
 
-**[Open AutoMorpheBuilder UI](https://nxn94.github.io/AutoMorpheBuilder-UI/)** to load, edit, and validate `config.json` and `patches.json` in your browser. Download the edited files and commit them to your fork; the UI does not push to GitHub or trigger builds. Keep signing secrets strictly in GitHub Actions — see [SETUP.md](SETUP.md) for the full walkthrough.
+**[Open AutoMorpheBuilder UI](https://sahyadrix.github.io/AutoMorpheBuilder/)** to load, edit, and validate `config.json` and `patches.json` in your browser. Download the edited files — or sign in with a fine-grained GitHub PAT (`contents: write`, optional `actions: write`) to commit both files together in one atomic commit and optionally trigger a build. Keep signing secrets strictly in GitHub Actions — see [SETUP.md](SETUP.md) for the full walkthrough.
 
 Patch sources can come from GitHub, [GitLab.com](docs/configuration.md#gitlab-patch-sources), or [Codeberg](docs/configuration.md#codeberg-patch-sources). To combine multiple sources for one app, set [`additional_patch_repos`](docs/configuration.md#additional_patch_repos-optional). Each source keeps its own patch toggles, and the builder picks the newest APK version supported by all enabled patches.
 
