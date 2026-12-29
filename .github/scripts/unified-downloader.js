@@ -13,7 +13,7 @@
  *   4. config.json download_urls (auto-managed)
  *   5. APKMirror (API, then Playwright/scraper)
  *   6. APKPure (apkeep / direct variant resolver)
- *   7. Uptodown (when `uptodown_url` is configured)
+ *   7. Uptodown (optional `uptodown_url` override, otherwise dynamic search)
  *   8. APKCombo (optional `apkcombo_url`, otherwise packageId lookup)
  *
  * Source sharding (OFF by default):
@@ -29,7 +29,7 @@ const { chromium } = require('playwright');
 const htmlParser = require('../../src/download/html');
 const { withApkmirrorPacing } = require('./apkmirror-pacing');
 const { downloadWithGoopdl } = require('./goopdl-downloader');
-const { getUptodownUrl, resolveUptodownUrl } = require('./uptodown-downloader');
+const { resolveUptodownUrl } = require('./uptodown-downloader');
 const { resolveApkcomboUrl } = require('./apkcombo-downloader');
 const { openApkmirror, navigateApkmirror, extractVersionCode } = require('./apkmirror-browser');
 const { ABI_MISMATCH, validateDownloadedApkAbi } = require('./apk-abi-validator');
@@ -71,7 +71,7 @@ const apkpureExact = require('../../src/download/apkpure-exact');
 const minSdkLib = require('../../src/download/min-sdk');
 
 // ---------------------------------------------------------------------------
-// Source Priority, Sharding Toggle & Timeouts
+// 1. Source Priority, Sharding Toggle & Timeouts
 // ---------------------------------------------------------------------------
 
 /**
@@ -166,7 +166,7 @@ const TIMEOUTS = {
 const ZIP_TAIL_BYTES = 65558;
 
 // ---------------------------------------------------------------------------
-// Config & General Helpers
+// 2. Config & General Helpers
 // ---------------------------------------------------------------------------
 
 /**
@@ -189,7 +189,7 @@ function hasApkmirrorApiCreds(env = process.env) {
 }
 
 // ---------------------------------------------------------------------------
-// APKMirror Slug & HTTP Fetch
+// 3. APKMirror Slug & HTTP Fetch
 // ---------------------------------------------------------------------------
 
 async function resolveApkmirrorReleaseSlug(apkmirrorPath, version, opts = {}) {
@@ -310,7 +310,7 @@ async function apkmirrorFetch(url, cookies = {}, referer = null) {
 }
 
 // ---------------------------------------------------------------------------
-// URL Verification & APKPure Variant Probing
+// 4. URL Verification & APKPure Variant Probing
 // ---------------------------------------------------------------------------
 
 async function verifyUrl(url) {
@@ -425,7 +425,7 @@ async function rankApkpureVariants(urls, arch, deadline, fetchImpl) {
 }
 
 // ---------------------------------------------------------------------------
-// Source Resolvers
+// 5. Source Resolvers
 // ---------------------------------------------------------------------------
 
 async function resolveApkeepVariant(packageId, version) {
@@ -526,7 +526,7 @@ async function resolveApkmirror(packageId, version) {
 }
 
 // ---------------------------------------------------------------------------
-// Direct URL Download & Parallel Source Resolver
+// 6. Direct URL Download & Parallel Source Resolver
 // ---------------------------------------------------------------------------
 
 async function downloadWithUrl(url, outputDir, packageId, version, opts = {}) {
@@ -637,7 +637,8 @@ async function parallelResolveSources(packageId, version, opts = {}) {
     console.error('[apkmirror-api-resolve] Skipped: APKMIRROR_API_USER/PASS not set');
   }
   const scraperConfigured = Boolean(sourceResolvers.apkmirror) || hasPath;
-  const uptodownConfigured = Boolean(sourceResolvers.uptodown) || Boolean(getUptodownUrl(packageId));
+  // Uptodown now resolves dynamically by packageId/app name when `uptodown_url` is omitted.
+  const uptodownConfigured = true;
   const apkcomboConfigured = Boolean(sourceResolvers.apkcombo);
 
   const sourceBuckets = {
@@ -728,7 +729,7 @@ async function parallelResolveSources(packageId, version, opts = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Command Runner & Source-Specific Downloaders
+// 7. Command Runner & Source-Specific Downloaders
 // ---------------------------------------------------------------------------
 
 function runCommand(cmd, args, options = {}) {
@@ -1000,7 +1001,7 @@ async function downloadWithApkmirror(packageId, version, outputDir) {
 }
 
 // ---------------------------------------------------------------------------
-// Google Play Version Discovery & APKMirror Scrapers
+// 8. Google Play Version Discovery & APKMirror Scrapers
 // ---------------------------------------------------------------------------
 
 async function resolveGooglePlayVersionCode(packageId, version, arch, opts = {}) {
@@ -1187,7 +1188,7 @@ async function tryOtherApkpureVariants(packageId, version, outputDir, tried, opt
 }
 
 // ---------------------------------------------------------------------------
-// Main Download Orchestrator
+// 9. Main Download Orchestrator
 // ---------------------------------------------------------------------------
 
 async function download(packageId, version, outputDir, opts = {}) {
@@ -1439,7 +1440,6 @@ async function download(packageId, version, outputDir, opts = {}) {
         lastError = e;
       }
     } else if (sourceKey === 'uptodown') {
-      if (!getUptodownUrl(packageId)) continue;
       console.error(`[uptodown] Attempting fallback download for ${packageId} v${version}`);
       try {
         const { url: uptodownUrl } = await resolveUptodownUrl(packageId, version);
@@ -1472,7 +1472,7 @@ async function download(packageId, version, outputDir, opts = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// CLI Entrypoint
+// 10. CLI Entrypoint
 // ---------------------------------------------------------------------------
 
 async function main() {
