@@ -69,8 +69,11 @@ function compareVersionsDesc(a, b) {
 }
 
 function supportedVersions(stdout) {
-  return [...new Set(stdout.match(/(?<![\w./-])\d+(?:\.\d+)+(?:[-+][A-Za-z0-9][A-Za-z0-9._+-]*)?(?![\w./-])/g) || [])]
-    .sort(compareVersionsDesc);
+  return [...new Set(
+    stdout.match(
+      /(?<![\w./-])(?:build-\d+(?:-[A-Za-z0-9._-]+)?|\d+(?:\.\d+)+(?:(?:[-+][A-Za-z0-9][A-Za-z0-9._+-]*)|(?:[a-z]\d+))?)(?![\w./-])/g,
+    ) || [],
+  )].sort(compareVersionsDesc);
 }
 
 if (require.main === module) {

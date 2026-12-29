@@ -36,6 +36,14 @@ test('supportedVersions keeps legitimate label-only versions in numeric order', 
   expect(supportedVersions('12.39.0-prod.01\n12.40.1-prod.01')).toEqual(['12.40.1-prod.01', '12.39.0-prod.01']);
 });
 
+test('supportedVersions keeps non-semver tokens used by KWGT and Poweramp Equalizer', () => {
+  expect(supportedVersions('3.82b621114\n3.82b621115')).toEqual(['3.82b621115', '3.82b621114']);
+  expect(supportedVersions('build-1033-bundle-play\nbuild-1035-bundle-play')).toEqual([
+    'build-1035-bundle-play',
+    'build-1033-bundle-play',
+  ]);
+});
+
 test('generatedVersions ranks the plain version above a prerelease of the same core', () => {
   const target = (version) => ({ version, isExperimental: false });
   const list = { patches: [{ name: 'P', use: true, compatiblePackages: [{ packageName: 'com.example.app', targets: [target('1.2.3-beta'), target('1.2.3'), target('1.2.2')] }] }] };

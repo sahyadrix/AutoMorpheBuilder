@@ -161,12 +161,12 @@ function getShardedOrder(
 const TIMEOUTS = {
   urlVerify:            5_000,   // HEAD probe for a cached URL.
   apkeepResolve:       30_000,   // apkeep source resolution (tightened for 180s pre-download).
-  apkeepDownload:     180_000,   // apkeep APK download.
+  apkeepDownload:      90_000,   // apkeep APK download.
   sourceResolve:       30_000,   // per-source timeout for parallelResolveSources.
   commandDefault:     120_000,   // runCommand fallback when no override given.
-  playwrightDownload: 120_000,   // page.waitForEvent('download') ceiling.
-  apkpureVariants:    150_000,   // all of APKPure's other variants of one version, together.
-  totalDownload:      540_000,   // download(): best effort ceiling (caller kills at 600 s).
+  playwrightDownload:  60_000,   // page.waitForEvent('download') ceiling.
+  apkpureVariants:     60_000,   // all of APKPure's other variants of one version, together.
+  totalDownload:      300_000,   // download(): best effort ceiling (caller kills at 600 s).
   minStepRemaining:    30_000,   // do not start a new step with less than this left.
 };
 
@@ -920,7 +920,7 @@ async function downloadWithUrl(url, outputDir, packageId, version, opts = {}) {
             [
               '-q', '-sS', ...userAgentArgs, '-L', '--globoff',
               '--proto', '=https', '--proto-redir', '=https',
-              '--connect-timeout', '20', '--max-time', '180', '--fail', '--', safeUrl,
+              '--connect-timeout', '15', '--max-time', '120', '--fail', '--', safeUrl,
             ],
             { stdio: ['ignore', fd, 'pipe'], signal: opts.signal },
           );
@@ -961,7 +961,11 @@ async function downloadWithUrl(url, outputDir, packageId, version, opts = {}) {
         throw error;
       }
     } catch (err) {
-      if ((err.message && err.message.includes('VERSION MISMATCH')) || err.code === ABI_MISMATCH) {
+      if (
+        (err.message && err.message.includes('VERSION MISMATCH'))
+        || err.code === ABI_MISMATCH
+        || /returned error:\s*(?:403|404|410|429)\b/i.test(err.message || '')
+      ) {
         throw err;
       }
       if (attempt === MAX_RETRIES || opts.signal?.aborted || opts.expired?.()) {
