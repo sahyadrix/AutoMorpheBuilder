@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AutoMorpheBuilder UI</title>
+  <meta name="description" content="Configure sahyadrix/AutoMorpheBuilder visually — edit patches.json and config.json with live upstream patch metadata, conflict guards, and atomic GitHub commits." />
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/favicon.png?v=2" />
+  <link rel="stylesheet" href="assets/json-editor-base.css" />
+  <link rel="stylesheet" href="assets/json-editor-theme.css" />
+  <link rel="stylesheet" href="assets/app.css" />
+  <script>
+    (function () {
+      try {
+        var stored = localStorage.getItem('amb-ui-theme');
+        var theme = (stored === 'light' || stored === 'dark' || stored === 'auto') ? stored : 'auto';
+        if (stored !== null && theme === 'auto' && stored !== 'auto') {
+          localStorage.removeItem('amb-ui-theme');
+        }
+        document.documentElement.setAttribute('data-theme', theme);
+      } catch (e) { /* localStorage blocked — fall back to media-query only */ }
+    })();
+  </script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <img src="assets/logo.png" alt="" width="56" height="56" />
+      <h1>AutoMorpheBuilder UI</h1>
+    </div>
+    <p class="lede">
+      Configure
+      <a href="https://github.com/sahyadrix/AutoMorpheBuilder" target="_blank" rel="noopener">sahyadrix/AutoMorpheBuilder</a>
+      with live upstream patch descriptions, conflict checks, and single-commit saves for
+      <code>patches.json</code> + <code>config.json</code>.
+    </p>
+    <div id="status-strip" class="status-strip muted small">Loading repository status…</div>
+    <div id="auth-indicator" class="auth-indicator"></div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" role="tab" data-tab="patches" aria-selected="true">Patches (<code>patches.json</code>)</button>
+    <button class="tab"        role="tab" data-tab="config"  aria-selected="false">Config (<code>config.json</code>)</button>
+    <button class="tab"        role="tab" data-tab="about"   aria-selected="false">About</button>
+    <span class="spacer"></span>
+    <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Toggle theme" title="Cycle theme: auto / light / dark">
+      <span class="icon-auto" aria-hidden="true">🌓</span>
+      <span class="icon-sun"  aria-hidden="true">☀️</span>
+      <span class="icon-moon" aria-hidden="true">🌙</span>
+    </button>
+  </nav>
+
+  <!-- ───────────────────── PATCHES TAB ───────────────────── -->
+  <section class="tab-panel active" id="tab-patches" role="tabpanel">
+    <div class="toolbar">
+      <label class="btn">
+        Load <code>patches.json</code>
+        <input type="file" id="patches-file" accept=".json,application/json" hidden />
+      </label>
+      <button class="btn" id="patches-load-sample" type="button">Reload from <code>main</code></button>
+      <button class="btn" id="patches-load-meta" type="button" title="Fetch upstream patches-list.json descriptions and conflict metadata (cached 6h)">Refresh patch info</button>
+      <button class="btn" id="patches-clear" type="button">Clear</button>
+      <span class="grow"></span>
+      <span class="muted" id="patches-summary">No data loaded</span>
+    </div>
+
+    <div class="loaders">
+      <details>
+        <summary>…or fetch from another GitHub fork / branch</summary>
+        <div class="row">
+          <input type="text" id="patches-repo" placeholder="owner/repo" value="sahyadrix/AutoMorpheBuilder" />
+          <input type="text" id="patches-branch" placeholder="branch" value="main" />
+          <button class="btn primary" id="patches-fetch" type="button">Fetch</button>
+        </div>
+        <p class="muted small">
+          Requires the repository to be public (or sign in with a PAT).
+        </p>
+      </details>
+    </div>
+
+    <div id="patches-warnings"></div>
+    <div id="patches-editor"></div>
+
+    <div class="footer-actions" id="patches-actions" hidden>
+      <button class="btn primary" id="patches-save" type="button">Save changes…</button>
+      <button class="btn"         id="patches-download" type="button">Download <code>patches.json</code></button>
+      <button class="btn"         id="patches-copy" type="button">Copy to clipboard</button>
+      <span class="muted" id="patches-diff-info"></span>
+    </div>
+  </section>
+
+  <!-- ───────────────────── CONFIG TAB ───────────────────── -->
+  <section class="tab-panel" id="tab-config" role="tabpanel">
+    <div class="toolbar">
+      <label class="btn">
+        Load <code>config.json</code>
+        <input type="file" id="config-file" accept=".json,application/json" hidden />
+      </label>
+      <button class="btn" id="config-load-sample" type="button">Reload from <code>main</code></button>
+      <button class="btn" id="config-clear" type="button">Clear</button>
+      <span class="grow"></span>
+      <span class="muted" id="config-summary">No data loaded</span>
+    </div>
+
+    <div class="loaders">
+      <details>
+        <summary>…or fetch from another GitHub fork / branch</summary>
+        <div class="row">
+          <input type="text" id="config-repo" placeholder="owner/repo" value="sahyadrix/AutoMorpheBuilder" />
+          <input type="text" id="config-branch" placeholder="branch" value="main" />
+          <button class="btn primary" id="config-fetch" type="button">Fetch</button>
+        </div>
+      </details>
+    </div>
+
+    <div id="config-warnings"></div>
+    <div id="config-editor"></div>
+
+    <div class="footer-actions" id="config-actions" hidden>
+      <button class="btn primary" id="config-save" type="button">Save changes…</button>
+      <button class="btn"         id="config-download" type="button">Download <code>config.json</code></button>
+      <button class="btn"         id="config-copy" type="button">Copy to clipboard</button>
+      <span class="muted" id="config-diff-info"></span>
+    </div>
+  </section>
+
+  <!-- ───────────────────── ABOUT TAB ───────────────────── -->
+  <section class="tab-panel" id="tab-about" role="tabpanel">
+    <h2>About this UI</h2>
+    <p>
+      Integrated directly into <code>sahyadrix/AutoMorpheBuilder</code> under <code>ui/</code>.
+      Static, no-build, no-server HTML/JS deployed to GitHub Pages only when <code>ui/**</code> or
+      <code>schemas/config.schema.json</code> changes.
+    </p>
+
+    <h3>Security &amp; Authentication</h3>
+    <ul>
+      <li><strong>No tokens or secrets are embedded in this site.</strong> Anyone can open the URL, view/edit in their own browser, and download JSON — nobody can commit to your repo without your own GitHub token.</li>
+      <li>No OAuth server is required. Click <strong>Sign in with PAT</strong> and enter a fine-grained GitHub personal access token scoped strictly to <code>sahyadrix/AutoMorpheBuilder</code> with <code>Contents: Read and write</code> (and optional <code>Actions: Read and write</code> to trigger builds after saving).</li>
+      <li>Tokens stay in <code>sessionStorage</code> by default (cleared when the tab closes) and are sent only to <code>https://api.github.com</code>.</li>
+    </ul>
+
+    <h3>Atomic Save &amp; Smart Guards</h3>
+    <ul>
+      <li><strong>Single commit for both files:</strong> When both <code>config.json</code> and <code>patches.json</code> change, <em>Save changes…</em> commits both together in one atomic Git Data API commit (1 CI run, 1 CodeQL run, zero partial state).</li>
+      <li><strong>Optional PR mode:</strong> Choose <em>Open pull request</em> in the save modal if you prefer reviewing diffs before merging.</li>
+      <li><strong>Live upstream metadata:</strong> Click <em>Refresh patch info</em> to pull each GitHub patch repo's latest <code>patches-list.json</code> (cached 6 hours in <code>localStorage</code>) for inline descriptions, default/universal badges, conflict detection, invalid <code>patch_options</code> detection, and 1-click <em>Pin MicroG 8</em>.</li>
+      <li><strong>Optional source overrides supported:</strong> <code>apkmirror_path</code>, <code>apkpure_url</code>, <code>uptodown_url</code>, and <code>apkcombo_url</code> (all optional <code>https://</code> overrides with dynamic discovery fallback).</li>
+    </ul>
+
+    <p class="muted small">
+      Based on MIT-licensed <a href="https://github.com/nxn94/AutoMorpheBuilder-UI" target="_blank" rel="noopener">nxn94/AutoMorpheBuilder-UI</a> (see <code>ui/LICENSE</code>).
+    </p>
+  </section>
+
+  <footer>
+    <p class="muted small">
+      MIT (<code>ui/LICENSE</code>) — integrated in
+      <a href="https://github.com/sahyadrix/AutoMorpheBuilder" target="_blank" rel="noopener">sahyadrix/AutoMorpheBuilder</a>.
+      Scheduled builds run daily at <strong>07:25, 15:25, and 23:25 IST</strong> (01:55, 09:55, 17:55 UTC).
+    </p>
+  </footer>
+
+  <script src="assets/json-editor.min.js"></script>
+  <script type="module" src="assets/app.js"></script>
+
+  <!-- PAT Sign-in modal -->
+  <dialog id="pat-modal" class="modal" aria-labelledby="pat-modal-title">
+    <form method="dialog" class="modal-form">
+      <header class="modal-head">
+        <h2 id="pat-modal-title">Sign in with GitHub PAT</h2>
+        <button type="button" class="modal-x" value="cancel" aria-label="Close">×</button>
+      </header>
+      <p class="modal-summary">
+        Use a fine-grained token scoped to <code>sahyadrix/AutoMorpheBuilder</code> with
+        <strong>Contents: Read and write</strong> (and optional <strong>Actions: Read and write</strong> to trigger builds).
+        Sent only to <code>api.github.com</code>.
+      </p>
+      <label class="field">
+        <span>Personal Access Token</span>
+        <input type="password" id="pat-input" required placeholder="github_pat_…" autocomplete="off" />
+      </label>
+      <label class="checkbox-inline">
+        <input type="checkbox" id="pat-persist" />
+        <span>Remember in this browser (<code>localStorage</code>)</span>
+      </label>
+      <footer class="modal-foot">
+        <button type="button" class="btn" value="cancel">Cancel</button>
+        <button type="submit" class="btn primary" value="submit">Verify &amp; Sign in</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Save modal: atomic commit to main OR open PR, plus optional build dispatch -->
+  <dialog id="save-modal" class="modal" aria-labelledby="save-modal-title-label">
+    <form method="dialog" class="modal-form">
+      <header class="modal-head">
+        <h2 id="save-modal-title-label">Save changes to GitHub</h2>
+        <button type="button" class="modal-x" value="cancel" aria-label="Close">×</button>
+      </header>
+      <p class="modal-summary">
+        Files to commit together: <code id="save-modal-files"></code>
+      </p>
+      <label class="field">
+        <span>Mode</span>
+        <select id="save-modal-mode">
+          <option value="commit">Commit directly to branch (1 atomic commit)</option>
+          <option value="pr">Create a new branch &amp; open pull request</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Repository</span>
+        <input type="text" id="save-modal-repo" required pattern="[^/\s]+/[^/\s]+" placeholder="owner/repo" autocomplete="off" />
+      </label>
+      <label class="field" id="save-modal-branch-field">
+        <span id="save-modal-branch-label">Target branch</span>
+        <input type="text" id="save-modal-branch" required pattern="[\w./\-]+" placeholder="main" autocomplete="off" />
+      </label>
+      <label class="field">
+        <span>Commit message / PR title</span>
+        <input type="text" id="save-modal-title" required placeholder="chore: update config via UI" autocomplete="off" />
+      </label>
+      <label class="field" id="save-modal-body-field" hidden>
+        <span>PR Description</span>
+        <textarea id="save-modal-body" rows="3" placeholder="What changed and why?"></textarea>
+      </label>
+      <label class="checkbox-inline" id="save-modal-dispatch-row">
+        <input type="checkbox" id="save-modal-dispatch" />
+        <span>Also trigger <code>morphe-build.yml</code> after committing (requires <code>Actions: write</code>)</span>
+      </label>
+      <footer class="modal-foot">
+        <button type="button" class="btn" value="cancel">Cancel</button>
+        <button type="submit" class="btn primary" value="submit" id="save-modal-submit">Commit changes</button>
+      </footer>
+    </form>
+  </dialog>
+</body>
+</html>
