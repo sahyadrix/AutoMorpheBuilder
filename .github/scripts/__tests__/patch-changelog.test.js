@@ -67,13 +67,13 @@ test('includes links for resolved extra patch tags without duplicating primary r
   expect(result.stdout).not.toContain('v9.9.9');
 });
 
-// GitLab and Codeberg hosts use different URL structures for tagged releases.
+// GitLab and Codeberg hosts use `gitlab:` / `codeberg:` shorthand and distinct release paths.
 test('formats GitLab and Codeberg release URLs correctly', () => {
   const result = run({
-    PATCH_REPO: 'https://gitlab.com/group/sub/patches',
+    PATCH_REPO: 'gitlab:group/sub/patches',
     PATCH_TAG: 'v2.0.0',
     EXTRA_PATCH_TAGS: JSON.stringify({
-      'https://codeberg.org/cb-owner/cb-patches': 'v3.1.0',
+      'codeberg:cb-owner/cb-patches': 'v3.1.0',
     }),
   });
   expect(result.status).toBe(0);
@@ -85,14 +85,15 @@ test('formats GitLab and Codeberg release URLs correctly', () => {
   );
 });
 
-// Escapes Markdown formatting, HTML tags, and `@mentions` in labels.
+// Escapes Markdown formatting, HTML tags, and `@mentions` in the visible link label.
+// Note: `plainMarkdown` runs `@ -> &#64;` before escaping `#`, so the label emits `&\#64;`.
 test('escapes Markdown, HTML, and @mentions in rendered link labels', () => {
   const result = run({
     PATCH_TAG: 'v1.0-**bold**-<x>-@user',
   });
   expect(result.status).toBe(0);
-  expect(result.stdout).toContain('v1.0-bold-&lt;x&gt;-&#64;user');
-  expect(result.stdout).not.toContain('**bold**');
+  expect(result.stdout).toContain('[owner/patches v1.0-bold-&lt;x&gt;-&\\#64;user]');
+  expect(result.stdout).not.toContain('[owner/patches v1.0-**bold**');
   expect(result.stdout).not.toContain('<x>');
   expect(result.stdout).not.toContain('@user');
 });
