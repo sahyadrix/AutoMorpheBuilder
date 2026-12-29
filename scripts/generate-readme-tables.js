@@ -43,7 +43,9 @@ function main() {
   const readmePath = path.join(root, 'README.md');
 
   const config = readJson(configPath);
-  const readme = fs.readFileSync(readmePath, 'utf8');
+  const rawReadme = fs.readFileSync(readmePath, 'utf8');
+  const eol = rawReadme.includes('\r\n') ? '\r\n' : '\n';
+  const readme = rawReadme.replace(/\r\n/g, '\n');
 
   // Check the source recorded in the README, not the CI event's repository:
   // a fork starts with an upstream README and PRs can run in another repo.
@@ -69,7 +71,7 @@ function main() {
   }
 
 
-  fs.writeFileSync(readmePath, next);
+  fs.writeFileSync(readmePath, eol === '\r\n' ? next.replace(/\n/g, '\r\n') : next);
   process.stdout.write(
     `Regenerated the "Releases & Obtainium" table in README.md `
       + `(${Object.keys(config.patch_repos).length} app(s)).\n`,

@@ -81,7 +81,10 @@ The dynamic build matrix. Each key is an Android package ID and identifies one b
   "name":           "example",                 // required, used for release tag + artifact filename
   "repo":           "owner/morphe-patches",    // required, the upstream patches repo
   "branch":         "main",                    // required, the patches repo branch to track tags from
-  "apkmirror_path": "vendor/example",          // optional, APKMirror URL slug (recommended)
+  "apkmirror_path": "vendor/example",          // optional, APKMirror URL slug override (dynamic discovery fallback)
+  "apkpure_url":    "https://apkpure.com/example/com.example.app", // optional override
+  "uptodown_url":   "https://example.en.uptodown.com/android",     // optional override
+  "apkcombo_url":   "https://apkcombo.com/example/com.example.app", // optional override
   "pin_version":    "1.2.3",                   // optional, lock to this APK version
   "apk_version_mode": "recommended",           // optional, or "experimental"
   "pin_patch_tag":  "v1.0.0",                  // optional, lock the patches release tag
@@ -167,7 +170,7 @@ Manual backstop: `workflow_dispatch` on `update-patches.yml` re-runs sync uncond
 
 The patches repo branch used to resolve the latest release tag. Almost always `"main"`. Set to a non-`main` branch only if the patches repo deliberately tags releases from a non-default branch.
 
-#### `apkmirror_path` (optional, recommended)
+#### `apkmirror_path` (optional)
 
 | | |
 |---|---|
@@ -175,11 +178,25 @@ The patches repo branch used to resolve the latest release tag. Almost always `"
 | Required | no |
 | Example | `"google-inc/youtube"` |
 
-APKMirror URL slug (the path segment after `https://www.apkmirror.com/apk/`). The downloader navigates to `https://www.apkmirror.com/apk/<apkmirror_path>/all-versions/` to enumerate releases. That page lists only the newest releases; for an older version that is no longer listed, the release-page name is inferred from the listed releases (e.g. LinkedIn's `linkedin-community-network-<version>-release`, which differs from the path's last part).
+Optional APKMirror URL slug override (the path segment after `https://www.apkmirror.com/apk/`). When present, the downloader navigates to `https://www.apkmirror.com/apk/<apkmirror_path>/all-versions/` to enumerate releases. For older versions no longer listed, the release-page name is inferred from listed releases (e.g. LinkedIn's `linkedin-community-network-<version>-release`).
 
-When Cloudflare blocks the `/all-versions/` page (403), the downloader falls back to a Chromium session that resolves the slug via the live page HTML. For Sofascore, the historical slug `soccer-scores-and-sports-livescore-sofascore` was deprecated and is now `sofascore-live-sports-scores`; keep `apkmirror_path` current with APKMirror's current URL.
+When `apkmirror_path` is omitted — or when the configured slug's `/all-versions/` or API endpoint returns HTTP 404 (e.g. slug renames like `samsung-browser` → `samsung-internet-for-android`) — `unified-downloader.js` automatically runs dynamic search discovery (`discoverApkmirrorPath`) using `packageId` first and app `name` second, routing challenged/403 pages through `cf_get.fetchFromSolverHtml` and keeping requests paced via `apkmirror-pacing.js`.
 
-Without `apkmirror_path`, the APKMirror API, scraper and Playwright sources are skipped and the downloader uses only package-name sources (goopdl, APKPure, `download_urls`, and the URL cache). The slug can't be derived from the package name, so set it whenever the app is on APKMirror.
+When Cloudflare blocks the `/all-versions/` page (403), the downloader falls back to a Chromium session that resolves the slug via the live page HTML.
+
+#### `apkpure_url`, `uptodown_url`, `apkcombo_url` (optional)
+
+| | |
+|---|---|
+| Type | `string` (`https://` URL) |
+| Required | no |
+| Examples | `"https://apkpure.com/youtube/com.google.android.youtube"`, `"https://youtube.en.uptodown.com/android"`, `"https://apkcombo.com/youtube/com.google.android.youtube"` |
+
+Optional per-app URL overrides matching the unified discovery architecture across all four sources:
+
+- If set, the override is tried first.
+- If omitted, returning HTTP 404, or failing to match, each downloader falls back automatically to dynamic discovery using `packageId` first and `name` second (ignoring generic store/nav/footer links), with challenged/403 pages routed through `cf_get.fetchFromSolverHtml`.
+- `apkpure_url` accepts either a direct HTTPS `.apk`/`.xapk` download URL or an APKPure app page URL (from which the package ID is extracted for `fetchApkpureVersionListing`); `arm64-v8a` variant ranking (`rankApkpureVariants`) always applies when listing variants.
 
 #### `apk_version_mode` (optional)
 
@@ -448,26 +465,30 @@ Shape:
 
 **Write-back policy:** `pre_download_apks.sh` only updates this section when `auto_update_urls` is `true` AND the app does **not** have `pin_version` set. To force re-resolution on the next run, delete the relevant entries from this object **and** clear `~/.cache/auto-morphe-builder/urls/` on the runner.
 
+## Repository variables (optional)
+
+These GitHub Actions repository variables control runtime behavior without editing `config.json`:
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `SOURCE_SHARDING` | `off` (`false`) | Set to `on` / `true` to deterministically rotate `[apkmirror, apkeep, uptodown, apkcombo]` per app by `packageId` hash across all download steps, spreading load off APKMirror. |
+| `PRE_DOWNLOAD` | `on` | Set to `off` to skip parallel APK pre-downloading in `check-versions`. |
+| `DAILY_BUILDS` | enabled | Set to `paused` to skip scheduled builds while still allowing manual `workflow_dispatch` runs. |
+| `GOOPDL_ON_GITHUB_RUNNERS` | `off` | Set to `on` to install/try optional `goopdl` on GitHub-hosted runners (skipped by default because Google Play's anonymous token dispenser returns HTTP 403 on runner IPs). |
+| `CF_SOLVER_URL` | unset | Optional URL of a local/remote Cloudflare solver service used by `cf_get.fetchFromSolverHtml`. |
+
 ## Current defaults
 
-The authoritative complete file (including optional `display_name` labels) is [`config.json`](../config.json). The checked-in settings include:
+The authoritative complete file (including all 14 configured apps and optional `display_name` labels) is [`config.json`](../config.json). Top-level settings are:
 
 ```json
 {
   "preferred_arch": "arm64-v8a",
   "auto_update_urls": true,
   "telegram_changelog": "full",
-  "patch_repos": {
-    "com.google.android.youtube":                { "name": "youtube", "repo": "MorpheApp/morphe-patches",     "branch": "dev",  "apkmirror_path": "google-inc/youtube" },
-    "com.google.android.apps.youtube.music":     { "name": "ytmusic", "repo": "MorpheApp/morphe-patches",     "branch": "main", "apkmirror_path": "google-inc/youtube-music" },
-    "com.reddit.frontpage":                      { "name": "reddit",  "repo": "MorpheApp/morphe-patches",     "branch": "main", "apkmirror_path": "redditinc/reddit" },
-    "com.sofascore.results":                     { "name": "sofascore","repo": "heval99/Heval-Morphe-Patches", "branch": "main", "apkmirror_path": "sofascore/soccer-scores-and-sports-livescore-sofascore" },
-    "tv.twitch.android.app":                     { "name": "twitch",  "repo": "jordanwoodson/lurk-morphe-patches", "branch": "main", "apkmirror_path": "twitch-interactive-inc/twitch-live-streaming" },
-    "com.kevinforeman.nzb360":                   { "name": "nzb360",  "repo": "rushiranpise/morphe-patches",  "branch": "main", "apkmirror_path": "kevin-foreman/nzb360",          "pin_patch_tag": "v1.18.3" },
-    "com.flightradar24free":                     { "name": "flightradar24", "repo": "rushiranpise/morphe-patches", "branch": "main", "apkmirror_path": "flightradar24-ab/flightradar24-flight-tracker-2" }
-  },
-  "cli":             { "repo": "MorpheApp/morphe-desktop", "branch": "main" },
-  "download_urls":   {}
+  "honor_patch_opt_ins": true,
+  "cli": { "repo": "MorpheApp/morphe-desktop", "branch": "main" },
+  "download_urls": {}
 }
 ```
 

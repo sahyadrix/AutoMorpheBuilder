@@ -160,7 +160,7 @@ function getShardedOrder(
  */
 const TIMEOUTS = {
   urlVerify:            5_000,   // HEAD probe for a cached URL.
-  apkeepResolve:       30_000,   // apkeep source resolution (tightened for 120s pre-download).
+  apkeepResolve:       30_000,   // apkeep source resolution (tightened for 180s pre-download).
   apkeepDownload:     180_000,   // apkeep APK download.
   sourceResolve:       30_000,   // per-source timeout for parallelResolveSources.
   commandDefault:     120_000,   // runCommand fallback when no override given.

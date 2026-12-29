@@ -15,7 +15,7 @@ AutoMorpheBuilder is a **GitHub Actions pipeline** that produces signed, patched
 
 ```mermaid
 flowchart TD
-    A[schedule: daily 05:15 UTC<br/>or workflow_dispatch] --> B[check-versions job]
+    A[schedule: 3x daily 01:55/09:55/17:55 UTC<br/>or workflow_dispatch] --> B[check-versions job]
 
     B --> B1[Resolve latest tags<br/>check_versions.sh]
     B1 --> B2[Set up Java 21]
@@ -78,7 +78,7 @@ Runs first. Failures here short-circuit the rest of the workflow.
 | Cache + install Playwright | `actions/cache@v5` + `pipeline/install_playwright.sh` | The custom installer bypasses a yauzl extraction bug in Playwright 1.58. |
 | Install apkeep + aapt | `pipeline/install_apkeep.sh` + `pipeline/install_aapt.sh` | apkeep is pinned to SHA-256 against `APKEEP_VERSION`. The Actions cache key includes `hashFiles('install_apkeep.sh')`, so bumping the pin drops the cached binary, and the script re-installs any existing binary whose SHA-256 does not match the pin instead of trusting it. |
 | Install optional goopdl | `pipeline/install_goopdl.sh` | Commit-pinned Python virtualenv; installation failure warns without disabling existing sources. Also installed in each build job. Skipped on GitHub-hosted runners unless repository variable `GOOPDL_ON_GITHUB_RUNNERS` is `on`. |
-| Pre-download APKs in parallel | `pipeline/pre_download_apks.sh` | Per-app `&` + `wait`. Honours `SKIP_LIST` from the filter step. Each downloader is limited to `PRE_DOWNLOAD_TIMEOUT_SECONDS` (default 480); a timed-out app is reported as `FAILED:timeout` and the build job downloads it itself, so a hung source cannot hold `check-versions` until its 15-minute limit. Calls `update-download-urls.js` per app (writes back only when `auto_update_urls=true` and no `pin_version` is set). |
+| Pre-download APKs in parallel | `pipeline/pre_download_apks.sh` | Per-app `&` + `wait`. Honours `SKIP_LIST` from the filter step. Each downloader is limited to `PRE_DOWNLOAD_TIMEOUT_SECONDS` (default 180); a timed-out app is reported as `FAILED:timeout` and the build job downloads it itself, so a hung source cannot hold `check-versions` until its 15-minute limit. Shares one job-local APKMirror pacing gate (`apkmirror-pacing.js`). Calls `update-download-urls.js` per app (writes back only when `auto_update_urls=true` and no `pin_version` is set). Artifacts are uploaded per app via `pipeline/upload-pre-downloaded-apks.js`. |
 
 Repository variable `PRE_DOWNLOAD=off` skips the pre-download and its artifact. Each `build` job then downloads its own APK, which saves `check-versions` time and artifact storage for forks that build few apps. The default is unchanged.
 
@@ -107,7 +107,9 @@ On GitHub-hosted runners the installer is skipped unless the repository variable
 
 APKMirror browser paths share a full Chromium session (`channel: chromium`), a Chrome user-agent matching the installed browser, and an initial homepage visit before release/variant/download navigation. This avoids the previous Firefox-UA/Chromium mismatch and headless-shell fingerprint. Navigation checks HTTP status and challenge titles, waits briefly and retries once before reporting a persistent Cloudflare block. The same browser context carries cookies through the download; no third-party challenge-solving service or credentials are added. Cloudflare can still block an IP: such failures must preserve the other providers rather than weaken exact-version or ABI validation.
 
-The apkeep resolver in `unified-downloader.js` returns a URL only from APKPure's variant endpoint. With several variants it first range-reads each file's zip directory and prefers one that holds the `preferred_arch` split (smallest first otherwise). When that request fails it rejects, so `parallelResolveSources` moves on to APKMirror-API and APKMirror; the apkeep binary runs only in the download-based sequential tail (`downloadWithApkeep`), never to build a URL.
+The apkeep resolver in `unified-downloader.js` returns a URL only from APKPure's variant endpoint (honoring an optional `apkpure_url` override when set). With several variants it first range-reads each file's zip directory and prefers one that holds the `preferred_arch` split (smallest first otherwise). When that request fails it rejects, so `parallelResolveSources` moves on to the other sources; the apkeep binary runs only in the download-based sequential tail (`downloadWithApkeep`), never to build a URL.
+
+All four web sources (APKMirror, APKPure, Uptodown via `uptodown-downloader.js`, and APKCombo via `apkcombo-downloader.js`) share the same optional-override + dynamic-discovery contract: configured URL/slug overrides are tried first, and missing or 404 entries fall back automatically to dynamic search (`packageId`, then app `name`). Challenged/403 pages route through `cf_get.fetchFromSolverHtml`, and APKMirror requests stay serialized through `apkmirror-pacing.js`. Setting repository variable `SOURCE_SHARDING=on` rotates `[apkmirror, apkeep, uptodown, apkcombo]` per app by `packageId` hash.
 
 ### `build`
 
@@ -123,7 +125,7 @@ Holds no signing secrets. Untrusted inputs (APKMirror HTML/JSON, third-party pat
 | Resolve supported version | `prepare_target_version.sh` + `scripts/resolve-target-version.sh`. Legacy pinned apps skip `list-versions`. Generated metadata intersects effective patch compatibility and validates pins. For managed multi-source apps, predownload and the build matrix use the probe's common target; the patch step rechecks that target against the same bundle tags and applies each repo's own toggles. |
 | Restore / save APK cache | `actions/cache/restore` restores the newest `apk-<appId>-<version>-*` entry (the restore key never exists, so only `restore-keys` match). `actions/cache/save` stores `apk-<appId>-<version>-<run_id>-<run_attempt>` only when this run fetched the original (`source` is `download` or `preloaded`, or the retry below), even if patching failed. A cache hit saves nothing. |
 | Install aapt | For post-download version validation. |
-| Download supported APK | `download-supported-apk.js`. Reuse validated local/pre-downloaded APKs; otherwise try **goopdl (Google Play)** → URL cache (`~/.cache/auto-morphe-builder/urls/`) → `config.json download_urls` → parallel resolution via apkeep (APKPure), APKMirror-API (if creds), APKMirror scraper (curl → Chromium fallback). **Cleanup on failure** removes partial APK on ABI / version validation throw so a stale file does not pre-empt the good one. |
+| Download supported APK | `download-supported-apk.js`. Reuse validated local/pre-downloaded APKs; otherwise try **goopdl (Google Play)** → **apkpure-exact** → URL cache (`~/.cache/auto-morphe-builder/urls/`) → `config.json download_urls` → parallel resolution across APKMirror-API (if creds), APKMirror scraper (curl → Chromium fallback, dynamic search if omitted/404), apkeep (APKPure), Uptodown (`uptodown-downloader.js`), and APKCombo (`apkcombo-downloader.js`), rotated per app when `SOURCE_SHARDING=on`. **Cleanup on failure** removes partial APK on ABI / version validation throw so a stale file does not pre-empt the good one. |
 | Patch APK | `patch_apk.sh` runs `morphe-desktop.jar patch --unsigned`. The step continues on error; "Fail the build" ends the job if it failed and the retry did not rescue it. |
 | Retry on a fresh original | Only when the patch failed with `Failed to match the fingerprint` and the original came from the cache (`download-supported-apk.js` output `source=cache`): runs `retry_fresh_original.sh`: downloads again with `FRESH_DOWNLOAD=1` (no `apps/` cache, no `tools/apks` pre-downloaded file, no remembered or listed URLs; the Google Play and APKPure exact-build sources still run) and patches again. Byte-identical originals fail the build. Skipped, at no cost, on every other run. |
 | Upload unsigned APK | `${{ matrix.name }}-v${{ version }}-${{ patches-tag }}` artifact. Signing occurs only in `create-release`. |
@@ -147,7 +149,7 @@ Runs after version checks, compatibility reporting, builds, and release publishi
 
 ```
 .github/
-├── workflows/             YAML entrypoints (morphe-build, ci, codeql, update-patches)
+├── workflows/             YAML entrypoints (morphe-build, ci, codeql, update-patches, cleanup-runs)
 ├── scripts/
 │   ├── *.js               Top-level Node.js helpers (downloaders, validators, install scripts)
 │   ├── __tests__/         Jest tests for the helpers above

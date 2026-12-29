@@ -68,7 +68,7 @@ The badges follow the repository named below. A new fork inherits these links un
 | **Update patches.json from upstream repos** | `update-patches.yml` | manual + `config.json` changes on `main` or `dev` | Syncs patch metadata and README links on the same branch, including repo and branch changes. New patches follow upstream defaults; existing toggles are preserved. |
 | **CI** | `ci.yml` | PR + push to `main`/`dev` + successful metadata refresh on `main` | `npm ci` → `npm run check` (lint, tests, config, agent docs and README table) → ShellCheck + actionlint. |
 | **CodeQL** | `codeql.yml` | PRs targeting and pushes to `main`/`dev` + daily 06:00 UTC | Static security analysis (JavaScript/TypeScript + Actions). |
-| **Cleanup workflow runs** | `cleanup-runs.yml` | manual | Deletes old completed runs while keeping the 2 newest passed runs per workflow plus failed runs from the last 7 days. |
+| **Cleanup workflow runs** | `cleanup-runs.yml` | after `Build Morphe-patched apps` (when completed > `MAX_TOTAL_RUNS` `60`) + weekly Sun 21:30 UTC (Mon 03:00 AM IST) + manual | Keeps the 2 newest `success` runs per workflow (self-pruning cleanup runs down to 2) + 1 newest `failure`/`timed_out` run `< 7` days per workflow, deletes `cancelled` immediately, and caps total completed runs at `<= 60`. Supports `dry_run`. |
 
 ---
 
@@ -89,7 +89,7 @@ Signed builds are enforced — missing `KEYSTORE_BASE64` or `KEYSTORE_PASSWORD` 
 
 ## APK download
 
-Validated local/pre-downloaded APKs under `tools/apks/` are reused first. Otherwise the downloader tries **goopdl (Google Play)** → URL cache (`~/.cache/auto-morphe-builder/urls/`) → `config.json download_urls` → parallel resolution via **apkeep** (APKPure), **APKMirror-API** (if credentials are set), and the **APKMirror scraper**, followed by **Uptodown** (`uptodown-downloader.js`), **APKCombo** (`apkcombo-downloader.js`), and the full-browser download fallback. The parallel resolver preserves fixed source priority (`apkeep` → `apkmirror-api` → `apkmirror`); validation failures continue through the existing fallbacks.
+Validated local/pre-downloaded APKs under `tools/apks/` are reused first. Otherwise the downloader tries **goopdl (Google Play)** → **apkpure-exact** → URL cache (`~/.cache/auto-morphe-builder/urls/`) → `config.json download_urls` → parallel resolution across **APKMirror-API** (if credentials are set), **APKMirror scraper** (`unified-downloader.js`), **APKPure / apkeep**, **Uptodown** (`uptodown-downloader.js`), and **APKCombo** (`apkcombo-downloader.js`), followed by the sequential and Playwright fallbacks. Default order is `apkmirror-api → apkmirror → apkeep → uptodown → apkcombo`; setting repository variable `SOURCE_SHARDING=on` rotates source order per app by `packageId` hash. All four web sources treat `config.json` overrides (`apkmirror_path`, `apkpure_url`, `uptodown_url`, `apkcombo_url`) as optional and fall back to dynamic discovery on missing values or 404s.
 
 Google Play uses verified stock ARM64 version-code mappings or discovers the exact requested version and architecture from APKMirror metadata. If discovery is unavailable, goopdl receives the explicit version name, never an implicit "latest". No personal Google account is required. On GitHub-hosted runners, where Play refuses anonymous logins, it's skipped unless the repository variable `GOOPDL_ON_GITHUB_RUNNERS` is `on`. Optional installation, download or validation failures do not disable the other providers.
 
