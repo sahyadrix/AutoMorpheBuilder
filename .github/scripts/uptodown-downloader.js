@@ -1,12 +1,17 @@
 'use strict';
 
 /**
- * uptodown-downloader.js
- *
+ * @file uptodown-downloader.js
+ * @description
  * Resolves a direct download URL for a requested app version from Uptodown.
- * Reads each app's `uptodown_url` from `config.json`, fetches pages directly
- * first, and falls back to the local CF solver (`cf_get.fetchFromSolverHtml`)
- * when challenged or unreachable.
+ *
+ * Discovery order:
+ *   1. Explicit `uptodown_url` override in `config.json` (optional).
+ *   2. Dynamic search by Android package ID (`https://en.uptodown.com/android/search`).
+ *   3. Dynamic search by app name (from `config.json` `name` / `buildId`), if different.
+ *
+ * Fetches pages directly first, and falls back to the local CF solver
+ * (`cf_get.fetchFromSolverHtml`) when challenged or unreachable.
  */
 
 const htmlParser = require('../../src/download/html');
@@ -18,29 +23,56 @@ const {
 } = require('./cf_get');
 
 // ---------------------------------------------------------------------------
-// Config Lookup
+// 1. Constants & Config Lookup
 // ---------------------------------------------------------------------------
 
-/** Return the configured Uptodown base URL for `packageId`, or `null`. */
+const UPTODOWN_SEARCH_URL = 'https://en.uptodown.com/android/search';
+const FETCH_TIMEOUT_MS = 25_000;
+const FALLBACK_USER_AGENT =
+  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
+/**
+ * Return the configured Uptodown base URL override for `packageId`, or `null`.
+ * Keeping this optional lets apps work without manually maintaining URLs in `config.json`.
+ *
+ * @param {string} packageId
+ * @returns {string|null}
+ */
 function getUptodownUrl(packageId) {
   const config = loadConfig();
   const buildId = process.env.APK_BUILD_ID || packageId;
   return config.patch_repos?.[buildId]?.uptodown_url || null;
 }
 
+/**
+ * Return the display name for `packageId` from `config.json`, or `null`.
+ *
+ * @param {string} packageId
+ * @returns {string|null}
+ */
+function getAppName(packageId) {
+  const config = loadConfig();
+  const buildId = process.env.APK_BUILD_ID || packageId;
+  return config.patch_repos?.[buildId]?.name || null;
+}
+
 // ---------------------------------------------------------------------------
-// HTTP Fetch with CF Solver Fallback
+// 2. HTTP Fetch with CF Solver Fallback
 // ---------------------------------------------------------------------------
 
-/** Fetch HTML directly; fall back to `fetchFromSolverHtml` on challenge/failure. */
+/**
+ * Fetch HTML directly; fall back to `fetchFromSolverHtml` on challenge/failure.
+ *
+ * @param {string} url
+ * @returns {Promise<string>}
+ */
 async function fetchHtml(url) {
-  const ua = getImpersonateTargets()[0]?.userAgent
-    || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+  const ua = getImpersonateTargets()[0]?.userAgent || FALLBACK_USER_AGENT;
 
   try {
     const res = await fetch(url, {
       redirect: 'follow',
-      signal: AbortSignal.timeout(25_000),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       headers: {
         'User-Agent': ua,
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -55,7 +87,7 @@ async function fetchHtml(url) {
       throw new Error(`HTTP ${res.status} for ${url}`);
     }
   } catch (err) {
-    // Fall through to cf-solver on challenge/network error
+    // Fall through to cf-solver on challenge/network error.
     console.error(`[uptodown] Direct fetch failed (${err.message}); trying cf-solver...`);
   }
 
@@ -67,14 +99,90 @@ async function fetchHtml(url) {
 }
 
 // ---------------------------------------------------------------------------
-// Version & Download URL Resolution
+// 3. Dynamic App Discovery (No config.json URL Required)
 // ---------------------------------------------------------------------------
 
-/** Resolve `{ url, source: 'uptodown' }` for the given package and version. */
+/**
+ * Extract the best Uptodown app base URL (`https://<slug>.en.uptodown.com/android`)
+ * from an Uptodown search results HTML page.
+ *
+ * @param {string} html
+ * @param {string} packageId
+ * @returns {string|null}
+ */
+function parseSearchBaseUrl(html, packageId) {
+  const $ = htmlParser.load(html);
+  const pkgLower = String(packageId || '').toLowerCase();
+  const candidates = [];
+
+  $('a[href*=".en.uptodown.com/android"]').each((_, el) => {
+    const href = $(el).attr('href');
+    if (!href) return;
+    const match = href.match(/^(https:\/\/[a-z0-9-]+\.en\.uptodown\.com\/android)(?:\/|$)/i);
+    if (!match) return;
+
+    const baseUrl = match[1];
+    const cardText = $(el).closest('.item, .card, li, div').text().toLowerCase();
+    const isExactPkg = pkgLower && (href.toLowerCase().includes(pkgLower) || cardText.includes(pkgLower));
+    candidates.push({ baseUrl, isExactPkg });
+  });
+
+  const exact = candidates.find((c) => c.isExactPkg);
+  return exact ? exact.baseUrl : (candidates[0]?.baseUrl || null);
+}
+
+/**
+ * Search Uptodown dynamically using `packageId` first, then optional `appName`.
+ *
+ * @param {string} packageId
+ * @param {string|null} [appName]
+ * @returns {Promise<string|null>}
+ */
+async function discoverUptodownUrl(packageId, appName = getAppName(packageId)) {
+  const queries = [packageId];
+  if (appName && appName.toLowerCase() !== String(packageId || '').toLowerCase()) {
+    queries.push(appName);
+  }
+
+  for (const query of queries) {
+    if (!query) continue;
+    const searchUrl = `${UPTODOWN_SEARCH_URL}?q=${encodeURIComponent(query)}`;
+    console.error(`[uptodown] Discovering app URL via search: ${searchUrl}`);
+    try {
+      const html = await fetchHtml(searchUrl);
+      const found = parseSearchBaseUrl(html, packageId);
+      if (found) {
+        console.error(`[uptodown] Discovered base URL for ${packageId}: ${found}`);
+        return found;
+      }
+    } catch (err) {
+      console.error(`[uptodown] Search failed for "${query}" (${err.message})`);
+    }
+  }
+
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// 4. Version & Download URL Resolution
+// ---------------------------------------------------------------------------
+
+/**
+ * Resolve `{ url, source: 'uptodown' }` for the given package and version.
+ * Uses `config.json` `uptodown_url` if present; otherwise discovers the app
+ * dynamically by searching Uptodown with `packageId` / app name.
+ *
+ * @param {string} packageId
+ * @param {string} version
+ * @returns {Promise<{ url: string, source: 'uptodown' }>}
+ */
 async function resolveUptodownUrl(packageId, version) {
-  const baseUrl = getUptodownUrl(packageId);
+  let baseUrl = getUptodownUrl(packageId);
   if (!baseUrl) {
-    throw new Error(`No uptodown_url configured for ${packageId}`);
+    baseUrl = await discoverUptodownUrl(packageId);
+  }
+  if (!baseUrl) {
+    throw new Error(`Could not locate Uptodown page for ${packageId}`);
   }
 
   // Step 1: Load the versions listing page.
@@ -131,4 +239,9 @@ async function resolveUptodownUrl(packageId, version) {
   return { url: finalUrl, source: 'uptodown' };
 }
 
-module.exports = { getUptodownUrl, resolveUptodownUrl };
+module.exports = {
+  getUptodownUrl,
+  discoverUptodownUrl,
+  parseSearchBaseUrl,
+  resolveUptodownUrl,
+};
