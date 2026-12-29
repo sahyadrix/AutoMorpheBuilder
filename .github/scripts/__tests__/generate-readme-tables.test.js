@@ -165,7 +165,7 @@ describe('buildAdditionalSettings', () => {
   // regex must require a `[ -]v[0-9]` boundary so short slugs don't over-match.
   test('appends exact version boundary when exact mode is enabled', () => {
     const s = buildAdditionalSettings('youtube', true, 'YouTube');
-    expect(s.filterReleaseTitlesByRegEx).toBe('^youtube[ -]v[0-9]');
+    expect(s.filterReleaseTitlesByRegEx).toBe('^youtube[ -]v(?:[0-9]|build-[0-9])');
     expect(s.apkFilterRegEx).toBe('^youtube-v.*\\.apk$');
   });
 
@@ -297,7 +297,7 @@ describe('obtainiumRow', () => {
     const entry = SAMPLE_CONFIG.patch_repos['com.google.android.youtube'];
     expect(obtainiumRow('com.google.android.youtube', entry)).toBe('| YouTube | `^youtube` |');
     expect(obtainiumRow('com.google.android.youtube', entry, undefined, true)).toBe(
-      '| YouTube | `^youtube[ -]v[0-9]` |',
+      '| YouTube | `^youtube[ -]v(?:[0-9]|build-[0-9])` |',
     );
   });
 });
@@ -448,7 +448,7 @@ describe('CLI integration --check mode', () => {
         const settings = JSON.parse(app.additionalSettings);
         expect(app.url).toBe('https://github.com/example-owner/renamed-builder/releases');
         expect(app.author).toBe('example-owner');
-        expect(settings.filterReleaseTitlesByRegEx).toBe(`^${entry.name}${exact ? '[ -]v[0-9]' : ''}`);
+        expect(settings.filterReleaseTitlesByRegEx).toBe(`^${entry.name}${exact ? '[ -]v(?:[0-9]|build-[0-9])' : ''}`);
         expect(settings.apkFilterRegEx).toBe(`^${entry.name}-v.*\\.apk$`);
         expect(settings.appName).toBe(displayNameFor(entry));
         expect(settings.fallbackToOlderReleases).toBe(true);

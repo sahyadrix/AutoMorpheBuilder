@@ -131,11 +131,12 @@ function sortedAppEntries(config) {
 
 /**
  * Regex matching GitHub release titles for one app.
- * When `exact` is true (e.g., when any app uses `source_package`),
- * appends `[ -]v[0-9]` so short slugs like `youtube` don't match variants.
+ * When `exact` is true (e.g., when any app uses `source_package`), appends
+ * `[ -]v(?:[0-9]|build-[0-9])` so short slugs like `youtube` don't match
+ * variants while still matching Poweramp-style `vbuild-<num>` releases.
  */
 function releaseFilter(name, exact) {
-  return `^${name}${exact ? '[ -]v[0-9]' : ''}`;
+  return `^${name}${exact ? '[ -]v(?:[0-9]|build-[0-9])' : ''}`;
 }
 
 /**
