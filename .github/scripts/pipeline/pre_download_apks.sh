@@ -43,7 +43,8 @@ export APKMIRROR_PACING_DIR
 trap 'rm -rf -- "$APKMIRROR_PACING_DIR"' EXIT
 
 # Clean any prior results so stale entries from previous runs never merge in.
-rm -f "$RESULTS_DIR"/*.txt "$RESULTS_DIR"/*.failed "$RESULTS_DIR/downloaded.txt" 2>/dev/null || true
+rm -f "$RESULTS_DIR"/*.txt "$RESULTS_DIR"/*.failed "$RESULTS_DIR"/*.skip \
+  "$RESULTS_DIR/downloaded.txt" "$RESULTS_DIR/skip-sources.json" 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
 # 2. Version Resolution
@@ -169,10 +170,33 @@ download_for() {
   if [ -s "$stderr_log" ]; then
     log_warn "  [$pkg]   stderr:"
     sed 's/^/    /' "$stderr_log" \
-      | grep -E '^\s+\[(apkeep-resolve|apkmirror-api-resolve|apkmirror-resolve|parallel-resolve|apkeep|apkmirror-api|apkmirror-pw|apkmirror|download|min-sdk)\] ' \
+      | grep -E '^\s+\[(apkpure-exact|apkeep-resolve|apkmirror-api-resolve|apkmirror-resolve|parallel-resolve|apkeep|apkmirror-api|apkmirror-pw|apkmirror|uptodown|apkcombo|download|min-sdk)\] ' \
       | while IFS= read -r line; do
           log_warn "  [$pkg]   ${line}"
         done
+  fi
+
+  # Record only deterministic-absence failures (never transient 403/429/timeout)
+  # so downstream build jobs skip re-probing sources that confirmed they lack this version.
+  local skip_list=()
+  if [ -s "$stderr_log" ]; then
+    if grep -qiE '^\[apkeep\] Failed: .*(version not available|does not have)' "$stderr_log"; then
+      skip_list+=("apkeep")
+    fi
+    if grep -qiE '^\[apkmirror-api\] Failed: .*(not found|404)' "$stderr_log"; then
+      skip_list+=("apkmirror-api")
+    fi
+    if grep -qiE '^\[uptodown\] Failed: .*(not found|404)' "$stderr_log" \
+      || printf '%s' "$err" | grep -qiE '^\[uptodown\].*(not found|404)'; then
+      skip_list+=("uptodown")
+    fi
+    if grep -qiE '^\[apkcombo\] Failed: .*(not found|404)' "$stderr_log" \
+      || printf '%s' "$err" | grep -qiE '^\[apkcombo\].*(not found|404)'; then
+      skip_list+=("apkcombo")
+    fi
+  fi
+  if [ "${#skip_list[@]}" -gt 0 ]; then
+    printf '%s\n' "${skip_list[@]}" | sort -u | jq -Rsc 'split("\n") | map(select(length > 0))' > "$RESULTS_DIR/${pkg}.skip"
   fi
 
   echo "FAILED:${failed_reason}" > "$RESULTS_DIR/${pkg}.failed"
@@ -255,6 +279,21 @@ fi
     done
   fi
 } | sort -u > "$RESULTS_DIR/downloaded.txt"
+
+# Merge deterministic-absence hints into a single compact JSON map for build jobs.
+HINTS_JSON='{}'
+if compgen -G "$RESULTS_DIR/*.skip" >/dev/null; then
+  tmp_hints='{}'
+  for f in "$RESULTS_DIR"/*.skip; do
+    pkg="$(basename "$f" .skip)"
+    tmp_hints="$(jq -c --arg pkg "$pkg" --slurpfile list "$f" '. + {($pkg): $list[0]}' <<<"$tmp_hints")"
+  done
+  HINTS_JSON="$tmp_hints"
+fi
+printf '%s\n' "$HINTS_JSON" > "$RESULTS_DIR/skip-sources.json"
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  printf 'pre-download-hints=%s\n' "$HINTS_JSON" >> "$GITHUB_OUTPUT"
+fi
 
 log "Pre-download complete."
 if compgen -G "$RESULTS_DIR/*.failed" >/dev/null; then

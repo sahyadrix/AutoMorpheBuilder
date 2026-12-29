@@ -977,6 +977,59 @@ async function downloadWithUrl(url, outputDir, packageId, version, opts = {}) {
 }
 
 /**
+ * Parse deterministic-absence source hints so build jobs skip re-probing sources
+ * that pre-download already confirmed lack the requested version.
+ *
+ * Reads (in priority order):
+ *   1. `opts.skipSources` (Set, array, or comma-separated string)
+ *   2. `process.env.SKIP_SOURCES` (comma-separated string)
+ *   3. `process.env.PRE_DOWNLOAD_HINTS` JSON map (`{ [buildId|packageId]: [...] }`)
+ *
+ * Invalid/missing values fail open to an empty `Set`.
+ *
+ * @param {string} packageId
+ * @param {object} [opts={}]
+ * @returns {Set<string>}
+ */
+function parseSkipSources(packageId, opts = {}) {
+  const out = new Set();
+  const add = (item) => {
+    const key = String(item || '').trim().toLowerCase();
+    if (key) out.add(key);
+  };
+
+  const explicit = opts.skipSources;
+  if (explicit instanceof Set || Array.isArray(explicit)) {
+    for (const item of explicit) add(item);
+    return out;
+  }
+  if (typeof explicit === 'string') {
+    for (const item of explicit.split(',')) add(item);
+    return out;
+  }
+
+  if (process.env.SKIP_SOURCES) {
+    for (const item of process.env.SKIP_SOURCES.split(',')) add(item);
+    return out;
+  }
+
+  const rawHints = process.env.PRE_DOWNLOAD_HINTS;
+  if (rawHints) {
+    try {
+      const hints = JSON.parse(rawHints);
+      const buildId = process.env.APK_BUILD_ID || packageId;
+      const list = hints?.[buildId] ?? hints?.[packageId];
+      if (Array.isArray(list)) {
+        for (const item of list) add(item);
+      }
+    } catch {
+      // Malformed hint JSON must never block downloads.
+    }
+  }
+  return out;
+}
+
+/**
  * Race all eligible APK sources in parallel and return the first winning URL
  * according to the configured order (or sharded order when enabled).
  *
@@ -986,6 +1039,7 @@ async function downloadWithUrl(url, outputDir, packageId, version, opts = {}) {
  * @returns {Promise<{url: string, source: string}>}
  */
 async function parallelResolveSources(packageId, version, opts = {}) {
+  const skipSources = parseSkipSources(packageId, opts);
   const sourceResolvers = opts.sourceResolvers || {};
   const apiConfigured = Boolean(sourceResolvers.apkmirrorApi) || hasApkmirrorApiCreds();
   if (!apiConfigured) {
@@ -1035,7 +1089,19 @@ async function parallelResolveSources(packageId, version, opts = {}) {
     ? Boolean(opts.sourceSharding)
     : isSourceShardingEnabled();
   const orderedKeys = getShardedOrder(packageId, DEFAULT_SHARD_ORDER, shardingOn);
-  const sources = orderedKeys.flatMap((key) => sourceBuckets[key] || []);
+  const allSources = orderedKeys.flatMap((key) => sourceBuckets[key] || []);
+  const filteredSources = skipSources.size
+    ? allSources.filter((s) => !skipSources.has(s.name))
+    : allSources;
+
+  // Fail-open guard: never let hint filtering drop the entire source chain.
+  const sources = filteredSources.length ? filteredSources : allSources;
+  if (skipSources.size && filteredSources.length && filteredSources.length < allSources.length) {
+    const skipped = allSources.filter((s) => skipSources.has(s.name)).map((s) => s.name);
+    console.error(`[parallel-resolve] Skipping source(s) marked absent by pre-download: ${skipped.join(', ')}`);
+  } else if (skipSources.size && !filteredSources.length) {
+    console.error('[parallel-resolve] Ignoring pre-download skip hints (would exclude all sources)');
+  }
 
   const SOURCE_TIMEOUT = TIMEOUTS.sourceResolve;
   console.error(
@@ -1744,12 +1810,20 @@ async function download(packageId, version, outputDir, opts = {}) {
     ? Boolean(opts.sourceSharding)
     : isSourceShardingEnabled();
   const seqOrder = getShardedOrder(packageId, DEFAULT_SHARD_ORDER, shardingOn);
+  const rawSkipSources = parseSkipSources(packageId, opts);
+  const activeCount = seqOrder.filter((k) => !rawSkipSources.has(k)).length;
+  const seqSkipSources = activeCount > 0 ? rawSkipSources : new Set();
   console.error(`[download] Falling back to sequential resolution (${seqOrder.join(' -> ')})`);
 
   let lastError;
 
   for (const sourceKey of seqOrder) {
     checkBudget();
+
+    if (seqSkipSources.has(sourceKey)) {
+      console.error(`[${sourceKey}] Skipped: marked absent by pre-download`);
+      continue;
+    }
 
     if (sourceKey === 'apkmirror') {
       if (hasApkmirrorApiCreds()) {
@@ -1895,6 +1969,7 @@ module.exports = {
   downloadViaPlaywright,
   isSourceShardingEnabled,
   getShardedOrder,
+  parseSkipSources,
   SOURCE_PRIORITY,
   DEFAULT_SHARD_ORDER,
 };

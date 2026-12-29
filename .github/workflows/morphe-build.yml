@@ -66,6 +66,7 @@ jobs:
       cli-version: ${{ steps.check.outputs.cli-version }}
       cli-repo: ${{ steps.check.outputs.cli-repo }}
       skip-list: ${{ steps.filter.outputs.skip-list }}
+      pre-download-hints: ${{ steps.download-apks.outputs.pre-download-hints || '{}' }}
     env:
       GH_TOKEN: ${{ github.token }}
 
@@ -489,6 +490,7 @@ jobs:
           APKMIRROR_API_PASS: ${{ secrets.APKMIRROR_API_PASS }}
           CF_SOLVER_URL: ${{ vars.CF_SOLVER_URL }}
           SOURCE_SHARDING: ${{ vars.SOURCE_SHARDING }}
+          PRE_DOWNLOAD_HINTS: ${{ needs.check-versions.outputs.pre-download-hints || '{}' }}
           APKMIRROR_COOKIE_FILE: ${{ runner.temp }}/apkmirror_cookies.txt
           TARGET_VERSION: ${{ steps.targetver.outputs.version }}
           APKS_DIR: ${{ env.APKS_DIR }}
@@ -606,6 +608,7 @@ jobs:
           APKMIRROR_API_PASS: ${{ secrets.APKMIRROR_API_PASS }}
           CF_SOLVER_URL: ${{ vars.CF_SOLVER_URL }}
           SOURCE_SHARDING: ${{ vars.SOURCE_SHARDING }}
+          PRE_DOWNLOAD_HINTS: ${{ needs.check-versions.outputs.pre-download-hints || '{}' }}
           APKMIRROR_COOKIE_FILE: ${{ runner.temp }}/apkmirror_cookies.txt
           TARGET_VERSION: ${{ steps.targetver.outputs.version }}
           APKS_DIR: ${{ env.APKS_DIR }}
