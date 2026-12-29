@@ -1,101 +1,278 @@
 'use strict';
 
 /**
- * .github/scripts/__tests__/cleanup-runs.test.js
- *
- * Structural and jq-filter tests for `.github/workflows/cleanup-runs.yml`.
+ * @file cleanup-runs.test.js
+ * @description
+ * Structural tests for `.github/workflows/cleanup-runs.yml` and unit tests
+ * for `.github/scripts/cleanup-runs.js`.
  *
  * Verifies:
- *   1. Workflow is manual-only (`workflow_dispatch`) with least privilege (`actions: write`).
- *   2. Env defaults match fork policy (`KEEP_SUCCESS: '2'`, `KEEP_FAILED_DAYS: '7'`).
- *   3. The embedded `jq` filter keeps the 2 newest passed runs + recent failures,
- *      excludes the active cleanup run (`$self`), and handles empty results.
+ *   1. Workflow keeps `workflow_dispatch`, runs on `schedule` (`30 21 * * 0`),
+ *      and uses least-privilege permissions (`actions: write`, `contents: read`).
+ *   2. Retention defaults (`KEEP_SUCCESS: 2`, `KEEP_FAILED_DAYS: 7`,
+ *      `MAX_TOTAL_RUNS: 60`) and `DRY_RUN` are wired via env.
+ *   3. Failed runs (`failure`, `cancelled`, `timed_out`) > 7 days old are deleted.
+ *   4. Multiple failed runs < 7 days old for the same workflow keep only the newest 1.
+ *   5. Different workflows each keep their own newest failed run.
+ *   6. `MAX_TOTAL_RUNS` trims the oldest remaining completed runs while skipping
+ *      active (`in_progress` / `queued`) runs and `CURRENT_RUN_ID`.
+ *   7. Dry-run mode reports candidates without issuing DELETE requests.
  */
 
-/* ------------------------------------------------------------------ */
-/* Imports                                                             */
-/* ------------------------------------------------------------------ */
+// ---------------------------------------------------------------------------
+// 1. Imports & Fixtures
+// ---------------------------------------------------------------------------
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const yaml = require('js-yaml');
+const {
+  DEFAULT_KEEP_SUCCESS,
+  DEFAULT_KEEP_FAILED_DAYS,
+  DEFAULT_MAX_TOTAL_RUNS,
+  FAILED_CONCLUSIONS,
+  selectRunsToDelete,
+  runCleanup,
+} = require('../cleanup-runs');
 
 const workflowPath = path.resolve(__dirname, '../../workflows/cleanup-runs.yml');
 const workflow = yaml.load(fs.readFileSync(workflowPath, 'utf8'));
-const step = workflow.jobs.cleanup.steps[0];
+const cleanupSteps = workflow.jobs.cleanup.steps;
+const runStep = cleanupSteps.find((s) => typeof s.run === 'string' && s.run.includes('cleanup-runs.js'));
 
-/* ------------------------------------------------------------------ */
-/* Structural workflow tests                                           */
-/* ------------------------------------------------------------------ */
+const NOW_MS = Date.parse('2026-12-29T12:00:00Z');
+const DAY_MS = 86_400_000;
+
+/**
+ * Return an ISO timestamp `days` before `NOW_MS`.
+ *
+ * @param {number} days
+ * @returns {string}
+ */
+function daysAgo(days) {
+  return new Date(NOW_MS - days * DAY_MS).toISOString();
+}
+
+/**
+ * Build a minimal workflow run fixture.
+ *
+ * @param {object} overrides
+ * @returns {object}
+ */
+function makeRun(overrides) {
+  return {
+    id: 1,
+    workflow_id: 100,
+    name: 'Build',
+    status: 'completed',
+    conclusion: 'success',
+    created_at: daysAgo(1),
+    ...overrides,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 2. Workflow Configuration Tests
+// ---------------------------------------------------------------------------
 
 describe('cleanup-runs.yml configuration', () => {
-  test('is manual-only with actions: write permission', () => {
-    expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
-    expect(workflow.permissions).toEqual({ actions: 'write' });
+  test('configures schedule and workflow_dispatch with least-privilege permissions', () => {
+    expect(workflow.on.schedule).toEqual([{ cron: '30 21 * * 0' }]);
+    expect(workflow.on.workflow_dispatch).toBeDefined();
+    expect(workflow.on.workflow_dispatch.inputs.keep_success.default).toBe('2');
+    expect(workflow.on.workflow_dispatch.inputs.keep_failed_days.default).toBe('7');
+    expect(workflow.on.workflow_dispatch.inputs.max_total_runs.default).toBe('60');
+    expect(workflow.on.workflow_dispatch.inputs.dry_run.default).toBe(false);
+    expect(workflow.permissions).toEqual({
+      actions: 'write',
+      contents: 'read',
+    });
   });
 
-  test('sets expected retention defaults and passes repo via env', () => {
-    expect(step.env.KEEP_SUCCESS).toBe('2');
-    expect(step.env.KEEP_FAILED_DAYS).toBe('7');
-    expect(step.env.GH_REPO).toBe('${{ github.repository }}');
-    expect(step.env.CURRENT_RUN_ID).toBe('${{ github.run_id }}');
+  test('passes retention defaults, dry_run, repo, and current run ID via env', () => {
+    expect(runStep).toBeDefined();
+    expect(runStep.run).toBe('node .github/scripts/cleanup-runs.js');
+    expect(runStep.env.GH_REPO).toBe('${{ github.repository }}');
+    expect(runStep.env.GH_TOKEN).toBe('${{ github.token }}');
+    expect(runStep.env.KEEP_SUCCESS).toBe("${{ inputs.keep_success || '2' }}");
+    expect(runStep.env.KEEP_FAILED_DAYS).toBe("${{ inputs.keep_failed_days || '7' }}");
+    expect(runStep.env.MAX_TOTAL_RUNS).toBe("${{ inputs.max_total_runs || '60' }}");
+    expect(runStep.env.DRY_RUN).toBe("${{ inputs.dry_run || 'false' }}");
+    expect(runStep.env.CURRENT_RUN_ID).toBe('${{ github.run_id }}');
+  });
+
+  test('uses SHA-pinned checkout without persisted credentials', () => {
+    const checkoutStep = cleanupSteps.find((s) => s.uses && s.uses.startsWith('actions/checkout@'));
+    expect(checkoutStep).toBeDefined();
+    expect(checkoutStep.uses).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
+    expect(checkoutStep.with['persist-credentials']).toBe(false);
   });
 });
 
-/* ------------------------------------------------------------------ */
-/* Embedded jq selection filter tests                                  */
-/* ------------------------------------------------------------------ */
+// ---------------------------------------------------------------------------
+// 3. Selection, Deduplication & Count-Cap Tests
+// ---------------------------------------------------------------------------
 
-describe('cleanup-runs.yml jq filter', () => {
-  // Extract the single-quoted jq program directly from the workflow script.
-  const match = step.run.match(/jq -s[^\n]*'([\s\S]*?)'/);
-  const jqFilter = match ? match[1] : null;
-  const hasJq = spawnSync('jq', ['--version']).status === 0;
-
-  test('contains an extractable jq selection filter', () => {
-    expect(jqFilter).not.toBeNull();
-    expect(jqFilter).toContain('select(.id != $self)');
-    expect(jqFilter).toContain('select(.conclusion == "success")');
-    expect(jqFilter).toContain('select(.conclusion == "failure"');
+describe('selectRunsToDelete', () => {
+  test('exports expected defaults and treats failure, cancelled, and timed_out as failed', () => {
+    expect(DEFAULT_KEEP_SUCCESS).toBe(2);
+    expect(DEFAULT_KEEP_FAILED_DAYS).toBe(7);
+    expect(DEFAULT_MAX_TOTAL_RUNS).toBe(60);
+    expect([...FAILED_CONCLUSIONS].sort()).toEqual(['cancelled', 'failure', 'timed_out']);
   });
 
-  (hasJq ? test : test.skip)('keeps 2 newest passed + failures < 7 days old and excludes $self', () => {
-    const nowSec = Math.floor(Date.now() / 1000);
-    const isoDaysAgo = (days) => new Date((nowSec - days * 86400) * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  test('deletes failed runs older than 7 days (failure, cancelled, timed_out)', () => {
+    const runs = [
+      makeRun({ id: 1, conclusion: 'failure', created_at: daysAgo(7.1) }),
+      makeRun({ id: 2, conclusion: 'cancelled', created_at: daysAgo(10) }),
+      makeRun({ id: 3, conclusion: 'timed_out', created_at: daysAgo(14) }),
+      makeRun({ id: 4, conclusion: 'success', created_at: daysAgo(1) }),
+      makeRun({ id: 5, conclusion: 'success', created_at: daysAgo(2) }),
+      makeRun({ id: 6, conclusion: 'success', created_at: daysAgo(5) }),
+      makeRun({ id: 7, conclusion: 'skipped', created_at: daysAgo(1) }),
+    ];
 
-    const pages = JSON.stringify({
-      workflow_runs: [
-        { id: 1, conclusion: 'success', created_at: isoDaysAgo(1) }, // keep (newest pass #1)
-        { id: 2, conclusion: 'success', created_at: isoDaysAgo(2) }, // keep (newest pass #2)
-        { id: 3, conclusion: 'success', created_at: isoDaysAgo(5) }, // delete (older pass)
-        { id: 4, conclusion: 'failure', created_at: isoDaysAgo(3) }, // keep (recent fail < 7d)
-        { id: 5, conclusion: 'failure', created_at: isoDaysAgo(10) }, // delete (old fail > 7d)
-        { id: 6, conclusion: 'cancelled', created_at: isoDaysAgo(1) }, // delete (cancelled)
-        { id: 7, conclusion: 'skipped', created_at: isoDaysAgo(1) }, // delete (skipped)
-        { id: 99, conclusion: 'success', created_at: isoDaysAgo(0) }, // exclude ($self)
-      ],
+    const { toDelete, kept } = selectRunsToDelete(runs, { nowMs: NOW_MS });
+    expect(toDelete.map((r) => r.id).sort((a, b) => a - b)).toEqual([1, 2, 3, 6, 7]);
+    expect(kept.map((r) => r.id).sort((a, b) => a - b)).toEqual([4, 5]);
+  });
+
+  test('keeps only the single newest failed run < 7 days for the same workflow', () => {
+    const runs = [
+      makeRun({ id: 10, workflow_id: 1, name: 'Build', conclusion: 'timed_out', created_at: daysAgo(0.5) }), // keep (newest fail)
+      makeRun({ id: 11, workflow_id: 1, name: 'Build', conclusion: 'failure', created_at: daysAgo(2) }), // delete (older dup)
+      makeRun({ id: 12, workflow_id: 1, name: 'Build', conclusion: 'cancelled', created_at: daysAgo(4) }), // delete (older dup)
+      makeRun({ id: 13, workflow_id: 1, name: 'Build', conclusion: 'failure', created_at: daysAgo(6) }), // delete (older dup)
+    ];
+
+    const { toDelete, kept } = selectRunsToDelete(runs, { nowMs: NOW_MS });
+    expect(kept.map((r) => r.id)).toEqual([10]);
+    expect(toDelete.map((r) => r.id).sort((a, b) => a - b)).toEqual([11, 12, 13]);
+  });
+
+  test('keeps each workflow its own newest failed run within 7 days', () => {
+    const runs = [
+      // Workflow A (grouped by workflow_id)
+      makeRun({ id: 20, workflow_id: 10, name: 'Build', conclusion: 'failure', created_at: daysAgo(1) }), // keep
+      makeRun({ id: 21, workflow_id: 10, name: 'Build', conclusion: 'cancelled', created_at: daysAgo(3) }), // delete
+      // Workflow B (grouped by workflow_id)
+      makeRun({ id: 30, workflow_id: 20, name: 'CI', conclusion: 'timed_out', created_at: daysAgo(2) }), // keep
+      makeRun({ id: 31, workflow_id: 20, name: 'CI', conclusion: 'failure', created_at: daysAgo(5) }), // delete
+      // Workflow C (no workflow_id — grouped by name)
+      makeRun({ id: 40, workflow_id: undefined, name: 'Update Patches', conclusion: 'cancelled', created_at: daysAgo(0.2) }), // keep
+      makeRun({ id: 41, workflow_id: undefined, name: 'Update Patches', conclusion: 'failure', created_at: daysAgo(1.5) }), // delete
+    ];
+
+    const { toDelete, kept } = selectRunsToDelete(runs, { nowMs: NOW_MS });
+    expect(kept.map((r) => r.id).sort((a, b) => a - b)).toEqual([20, 30, 40]);
+    expect(toDelete.map((r) => r.id).sort((a, b) => a - b)).toEqual([21, 31, 41]);
+  });
+
+  test('MAX_TOTAL_RUNS trims oldest remaining completed runs while skipping active runs and currentRunId', () => {
+    const runs = [
+      // Active / protected runs — must never be deleted or trimmed.
+      makeRun({ id: 901, workflow_id: 1, status: 'in_progress', conclusion: null, created_at: daysAgo(0.01) }),
+      makeRun({ id: 902, workflow_id: 2, status: 'queued', conclusion: null, created_at: daysAgo(0.02) }),
+      makeRun({ id: 999, workflow_id: 3, status: 'completed', conclusion: 'success', created_at: daysAgo(0.03) }),
+      // 5 workflows x 1 newest success each = 5 completed runs kept before MAX_TOTAL_RUNS.
+      makeRun({ id: 1, workflow_id: 1, conclusion: 'success', created_at: daysAgo(1) }), // keep #1
+      makeRun({ id: 2, workflow_id: 2, conclusion: 'success', created_at: daysAgo(2) }), // keep #2
+      makeRun({ id: 3, workflow_id: 3, conclusion: 'success', created_at: daysAgo(3) }), // keep #3
+      makeRun({ id: 4, workflow_id: 4, conclusion: 'success', created_at: daysAgo(4) }), // trim (oldest)
+      makeRun({ id: 5, workflow_id: 5, conclusion: 'success', created_at: daysAgo(5) }), // trim (oldest)
+    ];
+
+    const { toDelete, kept, skippedActive } = selectRunsToDelete(runs, {
+      keepSuccess: 1,
+      maxTotalRuns: 3,
+      currentRunId: 999,
+      nowMs: NOW_MS,
     });
 
-    const result = spawnSync(
-      'jq',
-      ['-s', '--argjson', 'keep', '2', '--argjson', 'fail_days', '7', '--argjson', 'self', '99', jqFilter],
-      { input: pages, encoding: 'utf8' },
-    );
-
-    expect(result.status).toBe(0);
-    const deleteIds = result.stdout.trim().split('\n').filter(Boolean).map(Number).sort((a, b) => a - b);
-    expect(deleteIds).toEqual([3, 5, 6, 7]);
+    expect(skippedActive.map((r) => r.id).sort((a, b) => a - b)).toEqual([901, 902, 999]);
+    expect(kept.map((r) => r.id)).toEqual([1, 2, 3]);
+    expect(toDelete.map((r) => r.id).sort((a, b) => a - b)).toEqual([4, 5]);
   });
 
-  (hasJq ? test : test.skip)('outputs nothing for an empty run list', () => {
-    const result = spawnSync(
-      'jq',
-      ['-s', '--argjson', 'keep', '2', '--argjson', 'fail_days', '7', '--argjson', 'self', '99', jqFilter],
-      { input: JSON.stringify({ workflow_runs: [] }), encoding: 'utf8' },
-    );
+  test('returns empty arrays for empty input', () => {
+    expect(selectRunsToDelete([], { nowMs: NOW_MS })).toEqual({
+      toDelete: [],
+      kept: [],
+      skippedActive: [],
+    });
+  });
+});
 
-    expect(result.status).toBe(0);
-    expect(result.stdout.trim()).toBe('');
+// ---------------------------------------------------------------------------
+// 4. API Pagination & Dry-Run Execution Tests
+// ---------------------------------------------------------------------------
+
+describe('runCleanup', () => {
+  test('dryRun lists runs and reports deletions without calling DELETE', async () => {
+    const fetchImpl = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        total_count: 3,
+        workflow_runs: [
+          makeRun({ id: 1, workflow_id: 1, conclusion: 'failure', created_at: daysAgo(1) }),
+          makeRun({ id: 2, workflow_id: 1, conclusion: 'failure', created_at: daysAgo(2) }),
+          makeRun({ id: 99, workflow_id: 2, status: 'in_progress', conclusion: null, created_at: daysAgo(0) }),
+        ],
+      }),
+    }));
+
+    const result = await runCleanup({
+      repo: 'sahyadrix/AutoMorpheBuilder',
+      token: 'test-token',
+      dryRun: true,
+      currentRunId: 99,
+      nowMs: NOW_MS,
+      fetchImpl,
+    });
+
+    expect(result.dryRun).toBe(true);
+    expect(result.deleted).toEqual([2]);
+    expect(result.kept).toBe(1);
+    expect(result.active).toBe(1);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl.mock.calls[0][1].method).toBe('GET');
+  });
+
+  test('deletes selected runs and never deletes active or current run', async () => {
+    const calls = [];
+    const fetchImpl = jest.fn(async (url, init) => {
+      calls.push({ url, method: init.method });
+      if (init.method === 'GET') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            total_count: 3,
+            workflow_runs: [
+              makeRun({ id: 1, workflow_id: 1, conclusion: 'timed_out', created_at: daysAgo(1) }),
+              makeRun({ id: 2, workflow_id: 1, conclusion: 'cancelled', created_at: daysAgo(3) }),
+              makeRun({ id: 50, workflow_id: 9, conclusion: 'success', created_at: daysAgo(0) }),
+            ],
+          }),
+        };
+      }
+      return { ok: true, status: 204 };
+    });
+
+    const result = await runCleanup({
+      repo: 'sahyadrix/AutoMorpheBuilder',
+      token: 'test-token',
+      dryRun: false,
+      currentRunId: 50,
+      nowMs: NOW_MS,
+      fetchImpl,
+    });
+
+    expect(result.deleted).toEqual([2]);
+    expect(result.failedDeletes).toEqual([]);
+    expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.url)).toEqual([
+      'https://api.github.com/repos/sahyadrix/AutoMorpheBuilder/actions/runs/2',
+    ]);
   });
 });

@@ -1,13 +1,38 @@
 name: Cleanup workflow runs
 
 on:
-  # Trigger: manual only — never runs automatically on a schedule.
-  # Click Actions -> Cleanup workflow runs -> Run workflow whenever you want to clean up.
+  # Runs weekly on Sunday 21:30 UTC (Monday 03:00 AM IST), safely between
+  # the 17:55 UTC and 01:55 UTC build windows.
+  schedule:
+    - cron: '30 21 * * 0'
+  # Manual trigger remains available with optional overrides and dry-run support.
   workflow_dispatch:
+    inputs:
+      keep_success:
+        description: 'Newest successful runs to keep per workflow'
+        required: false
+        default: '2'
+        type: string
+      keep_failed_days:
+        description: 'Keep the newest failed run per workflow if created within this many days'
+        required: false
+        default: '7'
+        type: string
+      max_total_runs:
+        description: 'Maximum total completed runs to retain after filtering'
+        required: false
+        default: '60'
+        type: string
+      dry_run:
+        description: 'Log runs that would be deleted without deleting them'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
-  # Minimum permission needed to list and delete GitHub Actions workflow runs.
+  # Minimum permissions to read cleanup-runs.js and list/delete workflow runs.
   actions: write
+  contents: read
 
 jobs:
   cleanup:
@@ -15,55 +40,30 @@ jobs:
     # Safety cap so the job can't hang indefinitely if the API stalls.
     timeout-minutes: 10
     steps:
-      - name: Delete old workflow runs (keep 2 passed + 7 days of failures)
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Delete old and redundant workflow runs
         env:
           # Built-in GitHub token scoped to this repository.
           GH_TOKEN: ${{ github.token }}
           # Repository slug in "owner/repo" format (passed via env to avoid script injection).
           GH_REPO: ${{ github.repository }}
           # Number of newest successful runs to keep for each workflow.
-          KEEP_SUCCESS: '2'
-          # Keep failed runs newer than this many days for debugging.
-          KEEP_FAILED_DAYS: '7'
+          KEEP_SUCCESS: ${{ inputs.keep_success || '2' }}
+          # Keep the single newest failed run per workflow within this many days.
+          KEEP_FAILED_DAYS: ${{ inputs.keep_failed_days || '7' }}
+          # Maximum total completed runs to keep after age-based and failure deduplication.
+          MAX_TOTAL_RUNS: ${{ inputs.max_total_runs || '60' }}
+          # Preview deletions without calling DELETE when true.
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
           # ID of this currently running cleanup job so it never deletes itself.
           CURRENT_RUN_ID: ${{ github.run_id }}
-        run: |
-          # -e: stop on error, -u: error on unset variables, -o pipefail: catch errors in pipes.
-          set -euo pipefail
-
-          # Loop 1: fetch every workflow ID in the repository (covers future workflows automatically).
-          gh api "repos/${GH_REPO}/actions/workflows" --paginate --jq '.workflows[].id' |
-          while read -r wf_id; do
-            # Skip any blank line returned by the API output.
-            [ -n "$wf_id" ] || continue
-
-            # Fetch all completed runs for this workflow (in-progress/queued runs are excluded by status=completed),
-            # then use jq to print the IDs of runs that should be deleted:
-            #   - `-s` merges all paginated API pages into one array.
-            #   - Remove the current cleanup run (`$self`) and sort newest -> oldest by `created_at`.
-            #   - Keep set A: the newest KEEP_SUCCESS runs with conclusion == "success".
-            #   - Keep set B: any failed run created less than KEEP_FAILED_DAYS * 86400 seconds ago.
-            #   - Output every remaining run ID that is NOT in either keep set (A + B).
-            delete_ids=$(
-              gh api "repos/${GH_REPO}/actions/workflows/${wf_id}/runs?status=completed&per_page=100" --paginate \
-                | jq -s --argjson keep "$KEEP_SUCCESS" --argjson fail_days "$KEEP_FAILED_DAYS" --argjson self "$CURRENT_RUN_ID" '
-                    [.[].workflow_runs[] | select(.id != $self)]
-                    | sort_by(.created_at) | reverse
-                    | (
-                        ([.[] | select(.conclusion == "success")][:$keep] | map(.id)) +
-                        ([.[] | select(.conclusion == "failure" and (now - (.created_at | fromdateiso8601)) < ($fail_days * 86400))] | map(.id))
-                      ) as $keep_ids
-                    | .[]
-                    | select(.id as $id | ($keep_ids | index($id)) == null)
-                    | .id
-                  '
-            )
-
-            # Loop 2: delete each selected run ID one at a time via the GitHub REST API.
-            while read -r run_id; do
-              # Skip empty input when there is nothing to delete for this workflow.
-              [ -n "$run_id" ] || continue
-              echo "Deleting run ${run_id} (workflow ${wf_id})"
-              gh api -X DELETE "repos/${GH_REPO}/actions/runs/${run_id}"
-            done <<< "$delete_ids"
-          done
+        run: node .github/scripts/cleanup-runs.js

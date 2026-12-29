@@ -1,0 +1,416 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * @file cleanup-runs.js
+ * @description
+ * Deletes redundant completed GitHub Actions workflow runs for a repository.
+ *
+ * Retention & cleanup policy:
+ *   1. Never touch active runs (`in_progress`, `queued`, `waiting`, `pending`,
+ *      `requested`) or the currently executing cleanup run (`CURRENT_RUN_ID` /
+ *      `GITHUB_RUN_ID`).
+ *   2. Per workflow, keep the newest `KEEP_SUCCESS` (default `2`) runs with
+ *      conclusion `success`.
+ *   3. Treat `failure`, `cancelled`, and `timed_out` as failed runs:
+ *        - Delete any failed run older than `KEEP_FAILED_DAYS` (default `7`) days.
+ *        - Within the last `KEEP_FAILED_DAYS` days, keep only the single most
+ *          recent failed run per workflow (deduplicating repeated failures).
+ *   4. After age-based and failed-run filtering, if the remaining completed
+ *      runs still exceed `MAX_TOTAL_RUNS` (default `60`), delete the oldest
+ *      redundant completed runs until the retained count is `<= MAX_TOTAL_RUNS`.
+ *
+ * Supports `DRY_RUN=true` to preview deletions without calling DELETE.
+ */
+
+// ---------------------------------------------------------------------------
+// 1. Constants & Config Helpers
+// ---------------------------------------------------------------------------
+
+/** @constant {Set<string>} Conclusions treated as failed/error runs. */
+const FAILED_CONCLUSIONS = new Set(['failure', 'cancelled', 'timed_out']);
+
+/** @constant {number} Milliseconds in one day. */
+const MS_PER_DAY = 86_400_000;
+
+/** @constant {number} Default newest successful runs kept per workflow. */
+const DEFAULT_KEEP_SUCCESS = 2;
+
+/** @constant {number} Default retention window (days) for newest failed run per workflow. */
+const DEFAULT_KEEP_FAILED_DAYS = 7;
+
+/** @constant {number} Default ceiling for total retained completed runs. */
+const DEFAULT_MAX_TOTAL_RUNS = 60;
+
+/** @constant {number} GitHub Actions REST API page size. */
+const PAGE_SIZE = 100;
+
+/**
+ * Parse a non-negative integer from an env/input value, falling back when unset
+ * or invalid.
+ *
+ * @param {string|number|undefined|null} value
+ * @param {number} fallback
+ * @returns {number}
+ */
+function parseNonNegativeInt(value, fallback) {
+  if (value === undefined || value === null || String(value).trim() === '') {
+    return fallback;
+  }
+  const parsed = Number.parseInt(String(value).trim(), 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+/**
+ * Parse a boolean flag from an env/input value.
+ *
+ * @param {string|boolean|undefined|null} value
+ * @returns {boolean}
+ */
+function parseBoolean(value) {
+  if (typeof value === 'boolean') return value;
+  return /^(1|true|yes|on)$/i.test(String(value || '').trim());
+}
+
+/**
+ * Return the grouping key for a workflow run (`workflow_id` preferred, falling
+ * back to `name` so runs missing an ID still deduplicate consistently).
+ *
+ * @param {object} run
+ * @returns {string}
+ */
+function workflowKeyOf(run) {
+  if (run.workflow_id !== undefined && run.workflow_id !== null) {
+    return String(run.workflow_id);
+  }
+  return String(run.name || 'unknown');
+}
+
+/**
+ * Return `true` when `run` is completed and eligible for cleanup evaluation.
+ * Active runs (`in_progress`, `queued`, etc.) are never treated as completed.
+ *
+ * @param {object} run
+ * @returns {boolean}
+ */
+function isCompletedRun(run) {
+  // Default to completed only when status is omitted in minimal test fixtures.
+  return !run.status || run.status === 'completed';
+}
+
+/**
+ * Parse `run.created_at` to epoch milliseconds (0 if unparseable).
+ *
+ * @param {object} run
+ * @returns {number}
+ */
+function createdAtMs(run) {
+  const ms = Date.parse(run.created_at || '');
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+// ---------------------------------------------------------------------------
+// 2. Run Selection & Deduplication
+// ---------------------------------------------------------------------------
+
+/**
+ * Partition workflow runs into runs to delete and runs to keep using the
+ * retention, failed-run deduplication, and `MAX_TOTAL_RUNS` count-cap rules.
+ *
+ * @param {Array<object>} runs Raw workflow run objects from GitHub Actions API.
+ * @param {object} [opts={}]
+ * @param {number} [opts.keepSuccess=DEFAULT_KEEP_SUCCESS]
+ * @param {number} [opts.keepFailedDays=DEFAULT_KEEP_FAILED_DAYS]
+ * @param {number} [opts.maxTotalRuns=DEFAULT_MAX_TOTAL_RUNS]
+ * @param {string|number|null} [opts.currentRunId=null] Active run ID never deleted.
+ * @param {number} [opts.nowMs=Date.now()] Current timestamp (ms) for age checks.
+ * @returns {{ toDelete: Array<object>, kept: Array<object>, skippedActive: Array<object> }}
+ */
+function selectRunsToDelete(runs, opts = {}) {
+  const keepSuccess = opts.keepSuccess ?? DEFAULT_KEEP_SUCCESS;
+  const keepFailedDays = opts.keepFailedDays ?? DEFAULT_KEEP_FAILED_DAYS;
+  const maxTotalRuns = opts.maxTotalRuns ?? DEFAULT_MAX_TOTAL_RUNS;
+  const currentRunId = opts.currentRunId != null && String(opts.currentRunId).trim() !== ''
+    ? String(opts.currentRunId).trim()
+    : null;
+  const nowMs = opts.nowMs ?? Date.now();
+  const maxFailedAgeMs = keepFailedDays * MS_PER_DAY;
+
+  const skippedActive = [];
+  const completedRuns = [];
+
+  for (const run of runs || []) {
+    if (!run || run.id === undefined || run.id === null) continue;
+    // Never delete the currently executing run or any non-completed/active run.
+    if (currentRunId !== null && String(run.id) === currentRunId) {
+      skippedActive.push(run);
+      continue;
+    }
+    if (!isCompletedRun(run)) {
+      skippedActive.push(run);
+      continue;
+    }
+    completedRuns.push(run);
+  }
+
+  // Sort newest -> oldest with a deterministic ID tie-breaker.
+  completedRuns.sort((a, b) => {
+    const timeDiff = createdAtMs(b) - createdAtMs(a);
+    if (timeDiff !== 0) return timeDiff;
+    return Number(b.id) - Number(a.id);
+  });
+
+  // Group completed runs by workflow so retention and failure dedup apply per workflow.
+  const byWorkflow = new Map();
+  for (const run of completedRuns) {
+    const key = workflowKeyOf(run);
+    if (!byWorkflow.has(key)) byWorkflow.set(key, []);
+    byWorkflow.get(key).push(run);
+  }
+
+  const keepIds = new Set();
+
+  for (const wfRuns of byWorkflow.values()) {
+    let successKept = 0;
+    let recentFailureKept = false;
+
+    for (const run of wfRuns) {
+      if (run.conclusion === 'success') {
+        if (successKept < keepSuccess) {
+          keepIds.add(String(run.id));
+          successKept += 1;
+        }
+        continue;
+      }
+
+      if (FAILED_CONCLUSIONS.has(run.conclusion)) {
+        const ageMs = nowMs - createdAtMs(run);
+        // Only keep the single newest failed run inside the retention window;
+        // older duplicates and anything >= keepFailedDays old are deleted.
+        if (ageMs < maxFailedAgeMs && !recentFailureKept) {
+          keepIds.add(String(run.id));
+          recentFailureKept = true;
+        }
+      }
+    }
+  }
+
+  const kept = [];
+  const toDelete = [];
+  for (const run of completedRuns) {
+    if (keepIds.has(String(run.id))) {
+      kept.push(run);
+    } else {
+      toDelete.push(run);
+    }
+  }
+
+  // Enforce MAX_TOTAL_RUNS across remaining completed runs by trimming oldest first.
+  if (kept.length > maxTotalRuns) {
+    const trimmed = kept.splice(maxTotalRuns);
+    toDelete.push(...trimmed);
+  }
+
+  return { toDelete, kept, skippedActive };
+}
+
+// ---------------------------------------------------------------------------
+// 3. GitHub REST API Helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * Validate `owner/repo` slug format before building API URLs.
+ *
+ * @param {string} repo
+ * @returns {string}
+ */
+function assertValidRepo(repo) {
+  if (typeof repo !== 'string' || !/^[^/\s]+\/[^/\s]+$/.test(repo)) {
+    throw new Error(`Invalid repository slug: ${JSON.stringify(repo)}`);
+  }
+  return repo;
+}
+
+/**
+ * Build standard GitHub REST API request headers.
+ *
+ * @param {string} token
+ * @returns {Record<string, string>}
+ */
+function githubHeaders(token) {
+  return {
+    Accept: 'application/vnd.github+json',
+    Authorization: `Bearer ${token}`,
+    'X-GitHub-Api-Version': '2022-11-28',
+    'User-Agent': 'AutoMorpheBuilder-cleanup-runs',
+  };
+}
+
+/**
+ * Paginate through all GitHub Actions workflow runs for `repo`.
+ *
+ * @param {string} repo Repository slug (`owner/repo`).
+ * @param {string} token GitHub token with `actions: write` (or `read`).
+ * @param {object} [opts={}]
+ * @param {Function} [opts.fetchImpl=fetch]
+ * @returns {Promise<Array<object>>}
+ */
+async function listAllWorkflowRuns(repo, token, opts = {}) {
+  const safeRepo = assertValidRepo(repo);
+  const fetchImpl = opts.fetchImpl || fetch;
+  const allRuns = [];
+  let page = 1;
+
+  for (;;) {
+    const url = `https://api.github.com/repos/${safeRepo}/actions/runs?per_page=${PAGE_SIZE}&page=${page}`;
+    const res = await fetchImpl(url, {
+      method: 'GET',
+      headers: githubHeaders(token),
+    });
+    if (!res.ok) {
+      throw new Error(`Failed to list workflow runs (HTTP ${res.status} on page ${page})`);
+    }
+    const body = await res.json();
+    const pageRuns = Array.isArray(body?.workflow_runs) ? body.workflow_runs : [];
+    allRuns.push(...pageRuns);
+
+    const totalCount = Number(body?.total_count);
+    if (pageRuns.length < PAGE_SIZE || (Number.isFinite(totalCount) && allRuns.length >= totalCount)) {
+      break;
+    }
+    page += 1;
+  }
+
+  return allRuns;
+}
+
+/**
+ * Delete a single GitHub Actions workflow run by ID.
+ *
+ * @param {string} repo Repository slug (`owner/repo`).
+ * @param {string|number} runId
+ * @param {string} token
+ * @param {object} [opts={}]
+ * @param {Function} [opts.fetchImpl=fetch]
+ * @returns {Promise<void>}
+ */
+async function deleteWorkflowRun(repo, runId, token, opts = {}) {
+  const safeRepo = assertValidRepo(repo);
+  const fetchImpl = opts.fetchImpl || fetch;
+  const url = `https://api.github.com/repos/${safeRepo}/actions/runs/${encodeURIComponent(String(runId))}`;
+  const res = await fetchImpl(url, {
+    method: 'DELETE',
+    headers: githubHeaders(token),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to delete run ${runId} (HTTP ${res.status})`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Main Cleanup Runner & CLI Entrypoint
+// ---------------------------------------------------------------------------
+
+/**
+ * Execute workflow-run cleanup using the provided options or environment vars.
+ *
+ * @param {object} [opts={}]
+ * @param {string} [opts.repo]
+ * @param {string} [opts.token]
+ * @param {number} [opts.keepSuccess]
+ * @param {number} [opts.keepFailedDays]
+ * @param {number} [opts.maxTotalRuns]
+ * @param {string|number|null} [opts.currentRunId]
+ * @param {boolean} [opts.dryRun]
+ * @param {number} [opts.nowMs]
+ * @param {Function} [opts.fetchImpl]
+ * @returns {Promise<{ total: number, active: number, kept: number, deleted: number[], failedDeletes: Array<{ id: string|number, error: string }>, dryRun: boolean }>}
+ */
+async function runCleanup(opts = {}) {
+  const repo = opts.repo || process.env.GH_REPO || process.env.GITHUB_REPOSITORY;
+  const token = opts.token || process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+  if (!repo) throw new Error('GH_REPO or GITHUB_REPOSITORY is required');
+  if (!token) throw new Error('GH_TOKEN or GITHUB_TOKEN is required');
+
+  const keepSuccess = opts.keepSuccess ?? parseNonNegativeInt(process.env.KEEP_SUCCESS, DEFAULT_KEEP_SUCCESS);
+  const keepFailedDays = opts.keepFailedDays ?? parseNonNegativeInt(process.env.KEEP_FAILED_DAYS, DEFAULT_KEEP_FAILED_DAYS);
+  const maxTotalRuns = opts.maxTotalRuns ?? parseNonNegativeInt(process.env.MAX_TOTAL_RUNS, DEFAULT_MAX_TOTAL_RUNS);
+  const currentRunId = opts.currentRunId !== undefined
+    ? opts.currentRunId
+    : (process.env.CURRENT_RUN_ID || process.env.GITHUB_RUN_ID || null);
+  const dryRun = opts.dryRun !== undefined ? Boolean(opts.dryRun) : parseBoolean(process.env.DRY_RUN);
+
+  const allRuns = await listAllWorkflowRuns(repo, token, { fetchImpl: opts.fetchImpl });
+  const { toDelete, kept, skippedActive } = selectRunsToDelete(allRuns, {
+    keepSuccess,
+    keepFailedDays,
+    maxTotalRuns,
+    currentRunId,
+    nowMs: opts.nowMs,
+  });
+
+  console.log(
+    `[cleanup-runs] Repo=${repo} total=${allRuns.length} active/protected=${skippedActive.length} `
+    + `kept=${kept.length} toDelete=${toDelete.length} `
+    + `(keepSuccess=${keepSuccess}, keepFailedDays=${keepFailedDays}, maxTotalRuns=${maxTotalRuns}, dryRun=${dryRun})`,
+  );
+
+  const deleted = [];
+  const failedDeletes = [];
+
+  for (const run of toDelete) {
+    const label = `run ${run.id} (workflow=${workflowKeyOf(run)}, name="${run.name || ''}", conclusion=${run.conclusion || run.status}, created_at=${run.created_at || ''})`;
+    if (dryRun) {
+      console.log(`[cleanup-runs] [dry-run] Would delete ${label}`);
+      deleted.push(run.id);
+      continue;
+    }
+
+    try {
+      console.log(`[cleanup-runs] Deleting ${label}`);
+      await deleteWorkflowRun(repo, run.id, token, { fetchImpl: opts.fetchImpl });
+      deleted.push(run.id);
+    } catch (err) {
+      console.error(`[cleanup-runs] ${err.message}`);
+      failedDeletes.push({ id: run.id, error: err.message });
+    }
+  }
+
+  return {
+    total: allRuns.length,
+    active: skippedActive.length,
+    kept: kept.length,
+    deleted,
+    failedDeletes,
+    dryRun,
+  };
+}
+
+async function main() {
+  const result = await runCleanup();
+  if (result.failedDeletes.length > 0) {
+    console.error(`[cleanup-runs] Failed to delete ${result.failedDeletes.length} run(s).`);
+    process.exit(1);
+  }
+}
+
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(`[cleanup-runs] Error: ${err?.message || err}`);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  FAILED_CONCLUSIONS,
+  DEFAULT_KEEP_SUCCESS,
+  DEFAULT_KEEP_FAILED_DAYS,
+  DEFAULT_MAX_TOTAL_RUNS,
+  parseNonNegativeInt,
+  parseBoolean,
+  workflowKeyOf,
+  selectRunsToDelete,
+  listAllWorkflowRuns,
+  deleteWorkflowRun,
+  runCleanup,
+};
