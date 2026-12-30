@@ -4,6 +4,7 @@ import {
   getExtraPatchesList,
   hasPlayStoreBlocker,
   sortPatchAppEntries,
+  matchesPatchFilter,
 } from '../assets/patches-editor.js';
 
 test('sortPatchAppEntries matches ConfigEditor alphabetical display_name || name || pkg order', () => {
@@ -33,4 +34,15 @@ test('hasPlayStoreBlocker respects both primary patches and extra_patches', () =
     hasPlayStoreBlocker({}, { extra_patches: { 'MorpheApp/morphe-patches': ['Disable Play Store updates'] } }),
     true,
   );
+});
+
+test('matchesPatchFilter combines status (all/on/off) and text search', () => {
+  assert.equal(matchesPatchFilter(true, 'all', 'hide ads', ''), true);
+  assert.equal(matchesPatchFilter(false, 'all', 'hide ads', ''), true);
+  assert.equal(matchesPatchFilter(true, 'on', 'hide ads', ''), true);
+  assert.equal(matchesPatchFilter(false, 'on', 'hide ads', ''), false);
+  assert.equal(matchesPatchFilter(false, 'off', 'hide ads', ''), true);
+  assert.equal(matchesPatchFilter(true, 'off', 'hide ads', ''), false);
+  assert.equal(matchesPatchFilter(false, 'off', 'hide ads banner', 'ads'), true);
+  assert.equal(matchesPatchFilter(false, 'off', 'hide ads banner', 'music'), false);
 });

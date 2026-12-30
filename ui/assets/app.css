@@ -730,6 +730,21 @@ label.btn { cursor: pointer; }
   color: var(--color-error-text);
   font-weight: 700;
 }
+.counts-btn {
+  cursor: pointer;
+  font-family: var(--font-mono);
+  transition: border-color var(--motion-fast), background-color var(--motion-fast), transform var(--motion-fast);
+}
+.counts-btn:hover {
+  border-color: var(--color-border-strong);
+  background: var(--color-bg-hover);
+}
+.counts-btn:active { transform: translateY(1px); }
+.counts-btn:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+
+.patch-filter-switch { flex-shrink: 0; }
+.patch-filter-switch .mode-btn { padding: 5px 9px; white-space: nowrap; }
+.patch-empty-msg { margin: 10px 4px 2px; font-style: italic; }
 
 .patches-app-body { padding: var(--sp-3) var(--sp-4) var(--sp-4); }
 .patches-app.collapsed .patches-app-body { display: none; }

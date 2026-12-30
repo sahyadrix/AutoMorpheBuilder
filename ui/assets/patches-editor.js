@@ -83,6 +83,24 @@ export function sortPatchAppEntries(entries) {
   });
 }
 
+/**
+ * Test whether a patch entry matches the current status (`all`/`on`/`off`)
+ * and text search query.
+ *
+ * @param {boolean} enabled
+ * @param {'all'|'on'|'off'} statusFilter
+ * @param {string} searchText Lowercased patch name + description.
+ * @param {string} query Raw user search input.
+ * @returns {boolean}
+ */
+export function matchesPatchFilter(enabled, statusFilter = 'all', searchText = '', query = '') {
+  if (statusFilter === 'on' && !enabled) return false;
+  if (statusFilter === 'off' && enabled) return false;
+  const q = String(query || '').trim().toLowerCase();
+  if (q && !String(searchText || '').toLowerCase().includes(q)) return false;
+  return true;
+}
+
 // ---------------------------------------------------------------------------
 // 2. PatchesEditor Controller
 // ---------------------------------------------------------------------------
@@ -102,6 +120,8 @@ export class PatchesEditor {
     this.mode = 'visual'; // 'visual' | 'raw'
     this._rawError = '';
     this._expanded = new Set();
+    this._statusFilter = new Map(); // cardKey -> 'all' | 'on' | 'off'
+    this._patchQuery = new Map();   // cardKey -> search text
     this._search = '';
     this._addingApp = false;
     this._lastValidation = { valid: true, errors: [] };
@@ -335,6 +355,9 @@ export class PatchesEditor {
     const meta = this.metaByRepo[repo] || null;
     const total = Object.keys(patches).length;
     const offCount = Object.values(patches).filter((v) => v === false).length;
+    const onCount = total - offCount;
+    const curFilter = this._statusFilter.get(cardKey) || 'all';
+    const curQuery = this._patchQuery.get(cardKey) || '';
     const displayTitle = appConfig?.display_name || appConfig?.name || pkg;
 
     const badges = [];
@@ -354,10 +377,19 @@ export class PatchesEditor {
         <div class="title">${escapeHtml(displayTitle)}${badges.length ? ` ${badges.join(' ')}` : ''}</div>
         <div class="subtitle">${escapeHtml(pkg)} · ${escapeHtml(repo)}</div>
       </div>
-      <span class="counts ${offCount > 0 ? 'counts-has-off' : 'counts-all-on'}">
+      <button type="button" class="counts counts-btn ${offCount > 0 ? 'counts-has-off' : 'counts-all-on'}" title="${offCount > 0 ? 'Click to view only disabled patches' : 'All patches enabled'}">
         <span class="off">${offCount}</span> off / ${total}
-      </span>
+      </button>
     `;
+    head.querySelector('.counts-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      const nextFilter = (this._expanded.has(cardKey) && this._statusFilter.get(cardKey) === 'off')
+        ? 'all'
+        : (offCount > 0 ? 'off' : 'all');
+      this._expanded.add(cardKey);
+      this._statusFilter.set(cardKey, nextFilter);
+      this.render();
+    });
     const toggleCollapse = () => {
       if (this._expanded.has(cardKey)) this._expanded.delete(cardKey);
       else this._expanded.add(cardKey);
@@ -393,11 +425,16 @@ export class PatchesEditor {
     this._renderExtraPatchesInto(extraSlot, pkg, appConfig, extraList);
     if (extraList.length > 0) body.appendChild(extraSlot);
 
-    // search + bulk
+    // search + status filter + bulk
     const controls = document.createElement('div');
     controls.className = 'patches-controls';
     controls.innerHTML = `
-      <input type="search" placeholder="Filter patches (name or description)…" aria-label="Filter patches" />
+      <input type="search" placeholder="Filter patches (name or description)…" aria-label="Filter patches" value="${escapeHtml(curQuery)}" />
+      <div class="mode-switch patch-filter-switch" role="group" aria-label="Filter patches by status">
+        <button type="button" class="mode-btn${curFilter === 'all' ? ' active' : ''}" data-filter="all">All (${total})</button>
+        <button type="button" class="mode-btn${curFilter === 'on' ? ' active' : ''}" data-filter="on">On (${onCount})</button>
+        <button type="button" class="mode-btn${curFilter === 'off' ? ' active' : ''}" data-filter="off">Off (${offCount})</button>
+      </div>
       <button class="btn" type="button" data-action="all-on">Enable all</button>
       <button class="btn" type="button" data-action="all-off">Disable all</button>
     `;
@@ -405,21 +442,61 @@ export class PatchesEditor {
 
     const grid = document.createElement('div');
     grid.className = 'patches-grid';
+    const emptyMsg = document.createElement('p');
+    emptyMsg.className = 'muted small patch-empty-msg';
+    emptyMsg.textContent = 'No patches match the current filter.';
+    emptyMsg.hidden = true;
+
     const patchEls = new Map();
+    const applyFilter = () => {
+      const status = this._statusFilter.get(cardKey) || 'all';
+      const q = this._patchQuery.get(cardKey) || '';
+      let visible = 0;
+      for (const [searchText, el] of patchEls) {
+        const enabled = Boolean(patches[el.dataset.name]);
+        const show = matchesPatchFilter(enabled, status, searchText, q);
+        el.style.display = show ? '' : 'none';
+        if (show) visible += 1;
+      }
+      emptyMsg.hidden = visible > 0 || patchEls.size === 0;
+    };
+    const updateFilterCounts = () => {
+      const t = Object.keys(patches).length;
+      const off = Object.values(patches).filter((v) => v === false).length;
+      const on = t - off;
+      const allBtn = controls.querySelector('[data-filter="all"]');
+      const onBtn = controls.querySelector('[data-filter="on"]');
+      const offBtn = controls.querySelector('[data-filter="off"]');
+      if (allBtn) allBtn.textContent = `All (${t})`;
+      if (onBtn) onBtn.textContent = `On (${on})`;
+      if (offBtn) offBtn.textContent = `Off (${off})`;
+    };
     const afterChange = () => {
       this._updateCounts(card, patches);
+      updateFilterCounts();
+      applyFilter();
       this._renderHintsInto(hintsSlot, repo, pkg, patches);
       this.onChange();
     };
     this._renderGridInto(grid, repo, pkg, patches, patchEls, meta, afterChange);
+    applyFilter();
     body.appendChild(grid);
+    body.appendChild(emptyMsg);
 
-    // Filter by patch name or description
+    // Text filter
     controls.querySelector('input[type=search]').addEventListener('input', (e) => {
-      const q = e.target.value.toLowerCase();
-      for (const [searchText, el] of patchEls) {
-        el.style.display = (!q || searchText.includes(q)) ? '' : 'none';
-      }
+      this._patchQuery.set(cardKey, e.target.value);
+      applyFilter();
+    });
+
+    // Status filter switch (All / On / Off)
+    controls.querySelectorAll('[data-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const f = btn.dataset.filter;
+        this._statusFilter.set(cardKey, f);
+        controls.querySelectorAll('[data-filter]').forEach((b) => b.classList.toggle('active', b === btn));
+        applyFilter();
+      });
     });
 
     // Bulk actions
@@ -688,7 +765,8 @@ export class PatchesEditor {
     const total = Object.keys(patches).length;
     const offCount = Object.values(patches).filter((v) => v === false).length;
     const counts = card.querySelector('.counts');
-    counts.className = `counts ${offCount > 0 ? 'counts-has-off' : 'counts-all-on'}`;
+    counts.className = `counts counts-btn ${offCount > 0 ? 'counts-has-off' : 'counts-all-on'}`;
+    counts.title = offCount > 0 ? 'Click to view only disabled patches' : 'All patches enabled';
     counts.innerHTML = `<span class="off">${offCount}</span> off / ${total}`;
   }
 
