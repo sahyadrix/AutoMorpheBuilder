@@ -83,6 +83,14 @@ test('vendored json-editor assets are removed and README lists pages.yml', () =>
   assert.match(rootReadme, /\|\s*\*\*Deploy UI to GitHub Pages\*\*\s*\|\s*\[`pages\.yml`\]/);
 });
 
+test('pages.yml stamps cache-busting asset versions before uploading UI artifact', () => {
+  const wf = readText('.github/workflows/pages.yml');
+  const stampIdx = wf.indexOf('stamp-ui-assets.js');
+  const uploadIdx = wf.indexOf('upload-pages-artifact');
+  assert.ok(stampIdx > 0, 'pages.yml must invoke stamp-ui-assets.js');
+  assert.ok(uploadIdx > stampIdx, 'stamp-ui-assets.js must run before upload-pages-artifact');
+});
+
 test('ui/README.md and docs/architecture.md document the integrated UI and atomic commits', () => {
   const uiReadme = readText('ui/README.md');
   assert.match(uiReadme, /Atomic Dual-File Commits/i);

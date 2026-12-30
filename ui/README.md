@@ -34,7 +34,7 @@ Zero-build, static browser editor for `config.json` and `patches.json`, deployed
 | `ui/assets/favicon.png` | `64×64` PNG favicon generated from `assets/logo-hd.png` |
 | `ui/test/*.test.mjs` | Node built-in test runner unit and regression smoke tests |
 
-> **Asset sync rule:** GitHub Pages publishes only the `ui/` directory, so `ui/assets/logo-hd.png` must stay byte-identical to root `assets/logo-hd.png`. `ui/test/ui-smoke.test.mjs` enforces this via SHA-256.
+> **Asset sync & cache-busting:** GitHub Pages publishes only the `ui/` directory, so `ui/assets/logo-hd.png` must stay byte-identical to root `assets/logo-hd.png` (`ui/test/ui-smoke.test.mjs` enforces SHA-256 parity). During deploy, `.github/workflows/pages.yml` runs `.github/scripts/stamp-ui-assets.js` to append `?v=<short-sha>` to local CSS, JS, image, and ES-module import URLs so browsers pick up updates immediately without hard-refreshing.
 
 ## Local Development & Tests
 
