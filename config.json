@@ -101,11 +101,6 @@
       "branch": "main",
       "apkmirror_path": "jd-android-apps/image-video-date-fixer",
       "display_name": "Image & Video Date Fixer",
-      "patch_options": {
-        "GmsCore support": {
-          "microGVersion": "8"
-        }
-      },
       "extra_patches": {
         "MorpheApp/morphe-patches": [
           "Disable Play Store updates"
