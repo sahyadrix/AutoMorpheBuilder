@@ -43,3 +43,23 @@ test('artifacts survive a failed publish', () => {
   const step = workflow.jobs['create-release'].steps.find((s) => s.name === "Delete this run's temporary artifacts");
   expect(step.if).toContain("steps.publish.outcome == 'success'");
 });
+
+test('supports bounded parallel deletion via DELETE_CONCURRENCY', () => {
+  const result = spawnSync('bash', [script], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PATH: `${tools}${path.delimiter}${process.env.PATH}`,
+      GITHUB_REPOSITORY: 'o/r',
+      GITHUB_RUN_ID: '7',
+      GH_LOG: log,
+      FAIL_ID: 'none',
+      DELETE_CONCURRENCY: '4',
+    },
+  });
+  expect(result.status).toBe(0);
+  expect(fs.readFileSync(log, 'utf8').trim().split('\n').sort()).toEqual([
+    'repos/o/r/actions/artifacts/11',
+    'repos/o/r/actions/artifacts/22',
+  ]);
+});

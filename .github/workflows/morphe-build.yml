@@ -201,6 +201,17 @@ jobs:
           ANDROID_HOME: /tmp/android-sdk
         run: bash .github/scripts/pipeline/install_aapt.sh
 
+      # Share Android build-tools (aapt / apksigner / zipalign) with build matrix jobs
+      # as a short-lived artifact (1-day retention) so we don't consume the 10 GB cache cap.
+      - name: Upload aapt for build jobs
+        if: steps.filter.outputs.should-build == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: aapt-binary
+          path: /tmp/android-sdk/build-tools
+          retention-days: 1
+          if-no-files-found: warn
+
       - name: Cache resolved APK URLs
         if: steps.filter.outputs.should-build == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -246,8 +257,12 @@ jobs:
           SKIP_LIST: ${{ steps.filter.outputs.skip-list }}
           ANDROID_HOME: /tmp/android-sdk
           ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION }}
-          # Give large APKs (e.g. Messenger ~180 MB) room to finish fallback without stalling check-versions.
-          PRE_DOWNLOAD_TIMEOUT_SECONDS: '180'
+          # Fail fast at 120s so one slow APK never stalls Wave 1.
+          # Hybrid dynamic cap: pre-download min(N, 18) apps with concurrency=8;
+          # apps 19..N download in their own build runners with fresh IPs.
+          PRE_DOWNLOAD_TIMEOUT_SECONDS: '120'
+          PRE_DOWNLOAD_MAX_APPS: '18'
+          PRE_DOWNLOAD_CONCURRENCY: '8'
         run: bash .github/scripts/pipeline/pre_download_apks.sh
 
       # Uploads one artifact per app (`pre-downloaded-<pkg>`) so each parallel build
@@ -303,9 +318,9 @@ jobs:
 
     strategy:
       fail-fast: false
-      # Run most of the 20-app matrix in one wave (GitHub Free allows 20 concurrent
-      # ubuntu-hosted jobs). Pre-downloaded apps skip external downloads entirely.
-      max-parallel: 15
+      # Run up to 18 build jobs in parallel (GitHub Free allows 20 concurrent
+      # ubuntu-hosted jobs across the account, leaving 2 slots for CI/CodeQL/cleanup).
+      max-parallel: 18
       matrix:
         include: ${{ fromJSON(needs.check-versions.outputs.matrix-include) }}
 
@@ -434,8 +449,34 @@ jobs:
           key: apk-${{ matrix.appId }}-${{ steps.targetver.outputs.version }}-arm64-v1-${{ github.run_id }}
           restore-keys: apk-${{ matrix.appId }}-${{ steps.targetver.outputs.version }}-arm64-v1-
 
+      # Restore Android build-tools uploaded by check-versions (saves ~6-8s per build job).
+      - name: Restore aapt from check-versions
+        id: restore-aapt
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: aapt-binary
+          path: /tmp/android-sdk/build-tools
+        continue-on-error: true
+
+      - name: Activate restored aapt
+        id: aapt-env
+        if: steps.restore-aapt.outcome == 'success'
+        run: |
+          bt_dir=$(find /tmp/android-sdk/build-tools -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)
+          if [ -n "$bt_dir" ] && [ -f "$bt_dir/aapt" ]; then
+            chmod -R +x "$bt_dir"
+            bt_ver=$(basename "$bt_dir")
+            printf 'ANDROID_BUILD_TOOLS_VERSION=%s\n' "$bt_ver" >> "$GITHUB_ENV"
+            printf 'PATH=%s:%s\n' "$bt_dir" "$PATH" >> "$GITHUB_ENV"
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "Restored aapt build-tools ${bt_ver}"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install aapt for APK version validation and signing
         id: aapt
+        if: steps.aapt-env.outputs.ready != 'true'
         env:
           ANDROID_HOME: /tmp/android-sdk
         run: bash .github/scripts/pipeline/install_aapt.sh
@@ -794,8 +835,9 @@ jobs:
           CLI_VERSION: ${{ needs.check-versions.outputs.cli-version }}
           REPO_VERSIONS: ${{ needs.check-versions.outputs.repo-versions }}
           PUBLISHED_TAGS_FILE: ${{ runner.temp }}/published-release-tags.txt
-          # Publish up to 4 app releases concurrently (keeps GitHub API rate limits safe).
-          RELEASE_CONCURRENCY: '4'
+          # Publish up to 6 app releases concurrently (create-release runs alone after
+          # build jobs finish; 1s launch pacing keeps GitHub API rate limits safe).
+          RELEASE_CONCURRENCY: '6'
         run: bash .github/scripts/pipeline/create_release.sh
 
       - name: Record published release tags
@@ -857,6 +899,8 @@ jobs:
         if: always() && steps.publish.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
+          # Delete up to 6 temporary artifacts concurrently (safe: create-release runs alone).
+          DELETE_CONCURRENCY: '6'
         run: bash .github/scripts/pipeline/delete_run_artifacts.sh
 
       # Keep only the single newest `apk-<appId>-*` cache entry per app so older
