@@ -220,7 +220,7 @@
       "Check watch history domain name resolution": true,
       "MicroG support": true,
       "Media notification controls": true,
-      "Open other music player links": false,
+      "Open other music player links": true,
       "Share links of other music services": true,
       "Sanitize sharing links": true,
       "Network proxy": true,
