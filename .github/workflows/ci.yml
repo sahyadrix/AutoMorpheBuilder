@@ -57,7 +57,15 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: Check code, tests, configuration and documentation
-        run: npm run check
+        run: |
+          # Pause workflow-command parsing so unit tests exercising ::warning::/::notice::
+          # paths do not emit fake CI annotations. Exit status is preserved.
+          stop_token="stop-annotations-${RANDOM}-${RANDOM}"
+          echo "::stop-commands::${stop_token}"
+          status=0
+          npm run check || status=$?
+          echo "::${stop_token}::"
+          exit "$status"
 
       - name: Validate shell scripts and workflows
         run: |
