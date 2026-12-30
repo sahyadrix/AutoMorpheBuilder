@@ -41,6 +41,28 @@ function stampJsImports(js, version) {
 }
 
 /**
+ * Read a regular file atomically via file descriptor (avoids check-then-use races).
+ * Returns `null` when the path does not exist or is not a regular file.
+ *
+ * @param {string} filePath
+ * @returns {string|null}
+ */
+function readRegularFileIfExists(filePath) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) return null;
+    return fs.readFileSync(fd, 'utf8');
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'EISDIR')) return null;
+    throw err;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+/**
  * Stamp `index.html` and all top-level ES module files under `assets/`.
  *
  * @param {object} params
@@ -56,10 +78,10 @@ function stampUiAssets({ uiDir, version }) {
 
   let htmlUpdated = false;
   const indexPath = path.join(uiDir, 'index.html');
-  if (fs.existsSync(indexPath)) {
-    const original = fs.readFileSync(indexPath, 'utf8');
-    const stamped = stampHtml(original, cleanVersion);
-    if (stamped !== original) {
+  const indexOriginal = readRegularFileIfExists(indexPath);
+  if (indexOriginal !== null) {
+    const stamped = stampHtml(indexOriginal, cleanVersion);
+    if (stamped !== indexOriginal) {
       fs.writeFileSync(indexPath, stamped, 'utf8');
       htmlUpdated = true;
     }
@@ -67,17 +89,21 @@ function stampUiAssets({ uiDir, version }) {
 
   const jsFilesUpdated = [];
   const assetsDir = path.join(uiDir, 'assets');
-  if (fs.existsSync(assetsDir)) {
-    for (const entry of fs.readdirSync(assetsDir)) {
-      if (!entry.endsWith('.js')) continue;
-      const fullPath = path.join(assetsDir, entry);
-      if (!fs.statSync(fullPath).isFile()) continue;
-      const original = fs.readFileSync(fullPath, 'utf8');
-      const stamped = stampJsImports(original, cleanVersion);
-      if (stamped !== original) {
-        fs.writeFileSync(fullPath, stamped, 'utf8');
-        jsFilesUpdated.push(entry);
-      }
+  let entries = [];
+  try {
+    entries = fs.readdirSync(assetsDir);
+  } catch (err) {
+    if (err && err.code !== 'ENOENT') throw err;
+  }
+  for (const entry of entries) {
+    if (!entry.endsWith('.js')) continue;
+    const fullPath = path.join(assetsDir, entry);
+    const original = readRegularFileIfExists(fullPath);
+    if (original === null) continue;
+    const stamped = stampJsImports(original, cleanVersion);
+    if (stamped !== original) {
+      fs.writeFileSync(fullPath, stamped, 'utf8');
+      jsFilesUpdated.push(entry);
     }
   }
 

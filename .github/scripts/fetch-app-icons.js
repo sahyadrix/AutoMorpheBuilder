@@ -58,19 +58,26 @@ function assertSafeSlug(slug) {
 /** Look up an already-cached icon file in `iconsDir` for `slug`. */
 function findCachedIcon(iconsDir, slug) {
   assertSafeSlug(slug);
-  if (!fs.existsSync(iconsDir)) return null;
   for (const ext of CACHE_EXTS) {
     const filePath = path.join(iconsDir, `${slug}${ext}`);
-    if (fs.existsSync(filePath)) {
-      const stat = fs.statSync(filePath);
+    let fd;
+    try {
+      // Open once and inspect via fstatSync to avoid existsSync/statSync races.
+      fd = fs.openSync(filePath, 'r');
+      const stat = fs.fstatSync(fd);
       if (stat.isFile() && stat.size > 0 && stat.size <= MAX_ICON_BYTES) {
         return {
           path: filePath,
           ext,
           mimeType: MIME_BY_EXT[ext],
-          buffer: fs.readFileSync(filePath),
+          buffer: fs.readFileSync(fd),
         };
       }
+    } catch (err) {
+      if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) continue;
+      throw err;
+    } finally {
+      if (fd !== undefined) fs.closeSync(fd);
     }
   }
   return null;

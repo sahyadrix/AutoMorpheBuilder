@@ -338,7 +338,17 @@ function saveCookies(session, cookieFile, userAgent = '') {
   if (!cookieFile) return;
   try {
     const tempDir = path.dirname(path.resolve(cookieFile));
-    fs.mkdirSync(tempDir, { recursive: true });
+    fs.mkdirSync(tempDir, { recursive: true, mode: 0o700 });
+
+    const writePrivate = (filePath, data) => {
+      const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | (fs.constants.O_NOFOLLOW || 0);
+      const fd = fs.openSync(filePath, flags, 0o600);
+      try {
+        fs.writeFileSync(fd, data, 'utf8');
+      } finally {
+        fs.closeSync(fd);
+      }
+    };
 
     const lines = ['# Netscape HTTP Cookie File'];
     for (const c of session.jar.cookies) {
@@ -348,15 +358,15 @@ function saveCookies(session, cookieFile, userAgent = '') {
         `${c.domain}\tTRUE\t${c.path}\t${secureStr}\t${expiresInt}\t${c.name}\t${c.value}`
       );
     }
-    fs.writeFileSync(cookieFile, `${lines.join('\n')}\n`, 'utf8');
+    writePrivate(cookieFile, `${lines.join('\n')}\n`);
 
     if (userAgent) {
-      fs.writeFileSync(path.join(tempDir, 'cf_ua.txt'), userAgent, 'utf8');
+      writePrivate(path.join(tempDir, 'cf_ua.txt'), userAgent);
     }
 
     const cookieHeader = session.jar.toAllHeaderString();
     if (cookieHeader) {
-      fs.writeFileSync(path.join(tempDir, 'cf_cookies.txt'), cookieHeader, 'utf8');
+      writePrivate(path.join(tempDir, 'cf_cookies.txt'), cookieHeader);
     }
   } catch {
     // Ignore write failures

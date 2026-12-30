@@ -83,7 +83,7 @@ describe('fetchPlayStoreIcon', () => {
     const calls = [];
     const fetchImpl = async (url) => {
       calls.push(url);
-      if (url.includes('play.google.com')) {
+      if (new URL(url).hostname === 'play.google.com') {
         return {
           ok: true,
           text: async () => '<meta property="og:image" content="https://play-lh.googleusercontent.com/icon123=s512">',
@@ -113,7 +113,7 @@ describe('fetchPlayStoreIcon', () => {
 
     const resHtml = await fetchPlayStoreIcon('com.bad.mime', {
       fetchImpl: async (url) => {
-        if (url.includes('play.google.com')) {
+        if (new URL(url).hostname === 'play.google.com') {
           return {
             ok: true,
             text: async () => '<meta property="og:image" content="https://play-lh.googleusercontent.com/bad">',
@@ -145,7 +145,7 @@ describe('ensureAppIcons priority order', () => {
       let fetchCalls = 0;
       const fetchImpl = async (url) => {
         fetchCalls++;
-        if (url.includes('play.google.com')) {
+        if (new URL(url).hostname === 'play.google.com') {
           return {
             ok: true,
             text: async () => '<meta property="og:image" content="https://play-lh.googleusercontent.com/yt">',

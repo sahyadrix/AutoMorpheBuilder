@@ -113,10 +113,13 @@ function acceptLicenses() {
   // codeql[js/indirect-command-line-injection] reason: SDK_ROOT comes
   // from ANDROID_HOME (hardcoded to /tmp/android-sdk by the workflow)
   // or os.tmpdir() fallback — not attacker-controllable.
-  const cmd = `printf 'y\\ny\\ny\\ny\\ny\\ny\\ny\\ny\\n' | "${sdkMgr}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null 2>&1; true`;
-  const r = spawnSync('bash', ['-c', cmd], { stdio: 'inherit' });
-  if (r.status !== 0) {
-    throw new Error(`sdkmanager --licenses exited with code ${r.status}`);
+  // Invoke sdkmanager directly without a shell; feed 'y' answers via stdin pipe.
+  const r = spawnSync(sdkMgr, [`--sdk_root=${SDK_ROOT}`, '--licenses'], {
+    input: 'y\ny\ny\ny\ny\ny\ny\ny\n',
+    stdio: ['pipe', 'ignore', 'ignore'],
+  });
+  if (r.error) {
+    throw new Error(`sdkmanager --licenses failed: ${r.error.message}`);
   }
 }
 

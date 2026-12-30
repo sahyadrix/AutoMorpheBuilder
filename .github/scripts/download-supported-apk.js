@@ -74,18 +74,16 @@ let lastDownloaderError = '';
 const { parseDownloaderOutput, wrongBuildAnnotation, wrongBuildFromStderr } = require('./failure-reasons');
 function runUnifiedDownloader(appId, version, apksDir) {
   const script = path.join(__dirname, 'unified-downloader.js');
-  // stderr still streams live to the log; tee keeps a copy for the failure reason.
-  const errFile = path.join(fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'dl-')), 'stderr.log');
-  const r = spawnSync('bash', ['-c',
-    '{ timeout 600 "$NODE" "$0" "$@" 2>&1 1>&3 3>&- | tee "$ERR_FILE" >&2; } 3>&1',
-    script, appId, version, apksDir], {
+  // Invoke node directly (no shell/tee wrapper) to avoid shell-command injection findings.
+  const r = spawnSync(process.execPath, [script, appId, version, apksDir], {
     encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'inherit'],
-    timeout: 620000,
-    env: { ...process.env, NODE: process.execPath, ERR_FILE: errFile },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 600000,
+    maxBuffer: 20 * 1024 * 1024,
+    env: process.env,
   });
-  try { lastDownloaderStderr = fs.readFileSync(errFile, 'utf8'); } catch { lastDownloaderStderr = ''; }
-  fs.rmSync(path.dirname(errFile), { recursive: true, force: true });
+  lastDownloaderStderr = r.stderr || '';
+  if (lastDownloaderStderr) process.stderr.write(lastDownloaderStderr);
   if (r.error) return { ok: false, error: r.error.message };
   return parseDownloaderOutput(r.stdout);
 }
