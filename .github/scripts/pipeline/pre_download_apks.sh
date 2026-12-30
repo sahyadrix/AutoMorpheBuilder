@@ -32,8 +32,24 @@ _default_repo_versions='{}'
 REPO_VERSIONS="${REPO_VERSIONS:-$_default_repo_versions}"
 SKIP_LIST="${SKIP_LIST:-[]}"
 
-# Fail fast on hung downloads while giving large APKs (~180 MB+) room to finish fallback.
-PRE_DOWNLOAD_TIMEOUT_SECONDS="${PRE_DOWNLOAD_TIMEOUT_SECONDS:-180}"
+# Fail fast on hung downloads while giving normal APKs room to finish fallback.
+PRE_DOWNLOAD_TIMEOUT_SECONDS="${PRE_DOWNLOAD_TIMEOUT_SECONDS:-120}"
+
+# Hybrid scaling cap: pre-download at most Wave 1 (`min(N, PRE_DOWNLOAD_MAX_APPS)`).
+# Apps beyond this cap download in their own build runners with individual IPs.
+PRE_DOWNLOAD_MAX_APPS="${PRE_DOWNLOAD_MAX_APPS:-18}"
+
+# Bounded worker pool inside check-versions to avoid single-IP 429 bursts and CPU thrash.
+PRE_DOWNLOAD_CONCURRENCY="${PRE_DOWNLOAD_CONCURRENCY:-8}"
+
+if ! [[ "$PRE_DOWNLOAD_MAX_APPS" =~ ^[1-9][0-9]*$ ]]; then
+  log_error "PRE_DOWNLOAD_MAX_APPS must be a positive integer (got: $PRE_DOWNLOAD_MAX_APPS)."
+  exit 1
+fi
+if ! [[ "$PRE_DOWNLOAD_CONCURRENCY" =~ ^[1-9][0-9]*$ ]]; then
+  log_error "PRE_DOWNLOAD_CONCURRENCY must be a positive integer (got: $PRE_DOWNLOAD_CONCURRENCY)."
+  exit 1
+fi
 
 mkdir -p "$APK_DIR" "$RESULTS_DIR"
 
@@ -232,20 +248,48 @@ while IFS= read -r pkg; do
   buildable+=("$pkg")
 done < <(list_app_ids)
 
-if [ "${#buildable[@]}" -eq 0 ]; then
+total_buildable="${#buildable[@]}"
+if [ "$total_buildable" -eq 0 ]; then
   log "All apps are in the skip-list; nothing to pre-download."
   exit 0
 fi
 
-log "Pre-downloading APKs for ${#buildable[@]} app(s) (timeout=${PRE_DOWNLOAD_TIMEOUT_SECONDS}s)..."
+# Dynamic hybrid cap: pre-download Wave 1 (`min(N, PRE_DOWNLOAD_MAX_APPS)`);
+# any remaining apps (Wave 2+) download in their own build runners with fresh IPs.
+if [ "$total_buildable" -gt "$PRE_DOWNLOAD_MAX_APPS" ]; then
+  selected=("${buildable[@]:0:$PRE_DOWNLOAD_MAX_APPS}")
+  deferred_count=$((total_buildable - PRE_DOWNLOAD_MAX_APPS))
+  log "Hybrid mode: pre-downloading ${#selected[@]} of ${total_buildable} app(s); ${deferred_count} deferred to build runners (fresh IPs)."
+else
+  selected=("${buildable[@]}")
+fi
+
+concurrency="$PRE_DOWNLOAD_CONCURRENCY"
+if [ "$concurrency" -gt "${#selected[@]}" ]; then
+  concurrency="${#selected[@]}"
+fi
+
+log "Pre-downloading APKs for ${#selected[@]} app(s) (concurrency=${concurrency}, timeout=${PRE_DOWNLOAD_TIMEOUT_SECONDS}s)..."
 
 pids=()
-for pkg in "${buildable[@]}"; do
+for pkg in "${selected[@]}"; do
   download_for "$pkg" &
   pids+=("$!")
+
+  if [ "${#pids[@]}" -ge "$concurrency" ]; then
+    # Wait for any one active download before spawning the next.
+    wait -n || true
+    alive=()
+    for pid in "${pids[@]}"; do
+      if kill -0 "$pid" 2>/dev/null; then
+        alive+=("$pid")
+      fi
+    done
+    pids=("${alive[@]+"${alive[@]}"}")
+  fi
 done
 
-for pid in "${pids[@]}"; do
+for pid in "${pids[@]+"${pids[@]}"}"; do
   wait "$pid" || true
 done
 

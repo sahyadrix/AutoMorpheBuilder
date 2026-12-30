@@ -96,53 +96,62 @@ function classifyStderr(stderr) {
   return null;
 }
 
+/** Default max concurrent JVM `list-versions` probes (keeps 100% of safety checks). */
+const DEFAULT_COMPAT_PROBE_CONCURRENCY = 4;
+
+/** Parse a positive integer concurrency cap, falling back on invalid input. */
+function parsePositiveInt(value, fallback) {
+  const parsed = Number.parseInt(String(value ?? '').trim(), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
 /**
  * Pure: for each (appId, repo, tag) tuple, run `java -jar morphe-desktop.jar
- * list-versions -f <appId> --patches=<mpp>`. Returns a row per app.
+ * list-versions -f <appId> --patches=<mpp>` using a bounded worker pool.
+ * Returns rows in the original `config.patch_repos` order.
  *
  * `execImpl(cmd, args, opts)` defaults to child_process.execFile. Tests
  * pass a stub. The 30s timeout matches the user's worst-case cold-start
  * for a fresh `morphe-desktop.jar` (mostly JVM warmup).
  */
 async function probe({ config, repoVersions, toolsDir = './tools', execImpl = execFileAsync, selections = {}, cli,
+  concurrency = parsePositiveInt(process.env.COMPAT_PROBE_CONCURRENCY, DEFAULT_COMPAT_PROBE_CONCURRENCY),
   multiPlan = require('./multi-source-patches').multiSourcePlan }) {
-  const rows = [];
-
   if (!config || !config.patch_repos || typeof config.patch_repos !== 'object') {
-    rows.push({
+    return [{
       appId: null,
       error: 'config.patch_repos missing or invalid.',
-    });
-    return rows;
+    }];
   }
 
   const jarPath = path.join(toolsDir, 'morphe-desktop.jar');
-  const jarExists = fs.existsSync(jarPath);
-  if (!jarExists) {
-    rows.push({
+  if (!fs.existsSync(jarPath)) {
+    return [{
       appId: null,
       error: `${jarPath} not found; cannot probe. download_morphe_tools.sh must run first.`,
-    });
-    return rows;
+    }];
   }
 
   const resolveMetadata = createMetadataResolver();
-  for (const [appId, entry] of Object.entries(config.patch_repos)) {
+  const entries = Object.entries(config.patch_repos);
+  const rows = new Array(entries.length);
+  const workerCount = Math.min(Math.max(1, concurrency), Math.max(1, entries.length));
+  let nextIndex = 0;
+
+  async function probeOne([appId, entry]) {
     const sourcePackage = entry.source_package || appId;
     const repo = entry.repo;
     const tag = patchTag(appId, entry, repoVersions);
     const mppPath = path.join(toolsDir, `${patchSlug(appId, entry, repoVersions)}.mpp`);
-    const mppExists = fs.existsSync(mppPath);
 
-    if (!mppExists) {
-      rows.push({
+    if (!fs.existsSync(mppPath)) {
+      return {
         appId,
         repo,
         tag,
         status: 'NO_MPP',
         error: `patches mpp missing: ${mppPath}`,
-      });
-      continue;
+      };
     }
 
     const cmd = 'java';
@@ -156,59 +165,67 @@ async function probe({ config, repoVersions, toolsDir = './tools', execImpl = ex
     try {
       if (usesVerifiedTargets(entry)) {
         const { versions } = await multiPlan({ appId, entry, repoVersions, cli, toolsDir, selections, resolveMetadata });
-        rows.push({ appId, repo, tag, status: 'OK', versions, symbol: null, error: null });
-        continue;
+        return { appId, repo, tag, status: 'OK', versions, symbol: null, error: null };
       }
       const out = await execImpl(cmd, args, {
         timeout: 30_000,
-        // Capture stderr only — stdout is the version list, which we
-        // don't need for the probe. Separating them keeps the
-        // classification regex focused on errors.
         windowsHide: true,
       });
       // Successful exit: even if list-versions returned zero versions,
-      // the patches loaded cleanly. Anything we want to flag is in
-      // stderr.
+      // the patches loaded cleanly. Anything we want to flag is in stderr.
       const stderr = (out && out.stderr) || '';
       const generated = readGenerated(toolsDir, patchSlug(appId, entry, repoVersions));
-      const versions = generated ? generatedVersions(generated, sourcePackage, selections[repo]?.[appId] || {}, entry.pin_version || '') : supportedVersions(out?.stdout || '');
-      if (generated && !versions.length) throw new Error(`No compatible version for enabled patches of ${appId}; unrestricted patches require pin_version`);
-      rows.push({
+      const versions = generated
+        ? generatedVersions(generated, sourcePackage, selections[repo]?.[appId] || {}, entry.pin_version || '')
+        : supportedVersions(out?.stdout || '');
+      if (generated && !versions.length) {
+        throw new Error(`No compatible version for enabled patches of ${appId}; unrestricted patches require pin_version`);
+      }
+      const cls = classifyStderr(stderr);
+      return {
         appId,
         repo,
         tag,
-        status: classifyStderr(stderr) ? 'STDOUT_ERROR' : 'OK',
+        status: cls ? 'STDOUT_ERROR' : 'OK',
         versions,
         symbol: null,
-        error: classifyStderr(stderr) ? stderr.trim().split('\n').slice(0, 3).join(' | ') : null,
-      });
+        error: cls ? stderr.trim().split('\n').slice(0, 3).join(' | ') : null,
+      };
     } catch (e) {
       // Some failures exit non-zero without writing stderr that the
       // promisified execFile forwards (older Node + ENOENT, etc.).
       const rawStderr = (e && e.stderr) || (e && e.message) || String(e);
       const cls = classifyStderr(rawStderr);
       if (cls && cls.kind === 'api-mismatch') {
-        rows.push({
+        return {
           appId,
           repo,
           tag,
           status: 'API_MISMATCH',
           symbol: cls.symbol,
           error: cls.error,
-        });
-      } else {
-        rows.push({
-          appId,
-          repo,
-          tag,
-          status: 'FAIL',
-          symbol: null,
-          error: rawStderr.trim().split('\n').slice(0, 3).join(' | '),
-        });
+        };
       }
+      return {
+        appId,
+        repo,
+        tag,
+        status: 'FAIL',
+        symbol: null,
+        error: rawStderr.trim().split('\n').slice(0, 3).join(' | '),
+      };
     }
   }
 
+  async function worker() {
+    while (nextIndex < entries.length) {
+      const idx = nextIndex;
+      nextIndex += 1;
+      rows[idx] = await probeOne(entries[idx]);
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
   return rows;
 }
 
