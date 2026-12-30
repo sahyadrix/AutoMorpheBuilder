@@ -227,7 +227,7 @@
       "Disable QUIC protocol": true,
       "App refresh rate": true,
       "Open system share sheet": true,
-      "Manual song replacement": false,
+      "Manual song replacement": true,
       "Spoof video streams": true,
       "Spoof app version": true,
       "Disable DRC audio": true,
