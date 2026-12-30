@@ -81,11 +81,6 @@
         "GmsCore support": {
           "gmsCoreVendorGroupId": "app.morphe"
         }
-      },
-      "extra_patches": {
-        "MorpheApp/morphe-patches": [
-          "Disable Play Store updates"
-        ]
       }
     },
     "com.twitter.android": {
