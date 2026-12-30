@@ -87,8 +87,11 @@ test('pages.yml stamps cache-busting asset versions before uploading UI artifact
   const wf = readText('.github/workflows/pages.yml');
   const stampIdx = wf.indexOf('stamp-ui-assets.js');
   const uploadIdx = wf.indexOf('upload-pages-artifact');
+  const waitIdx = wf.indexOf('Wait for artifact indexing');
+  const deployIdx = wf.indexOf('actions/deploy-pages');
   assert.ok(stampIdx > 0, 'pages.yml must invoke stamp-ui-assets.js');
   assert.ok(uploadIdx > stampIdx, 'stamp-ui-assets.js must run before upload-pages-artifact');
+  assert.ok(waitIdx > uploadIdx && deployIdx > waitIdx, 'pages.yml must wait briefly for artifact indexing before deploy-pages');
 });
 
 test('ui/README.md and docs/architecture.md document the integrated UI and atomic commits', () => {
