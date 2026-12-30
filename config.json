@@ -197,11 +197,6 @@
       "branch": "main",
       "apkmirror_path": "truecaller/truecaller-spam-call-blocker",
       "display_name": "Truecaller",
-      "extra_patches": {
-        "MorpheApp/morphe-patches": [
-          "Disable Play Store updates"
-        ]
-      }
     }
   },
   "cli": {
