@@ -8,9 +8,12 @@
  *   - Compact Global Settings & CLI card (architecture, changelog mode, toggles).
  *   - Searchable, collapsible per-app cards (collapsed by default so 20+ apps
  *     remain easy to scan), preserving expanded state across edits.
- *   - Grouped 2/3-column fields: Core, Version & SDK Pins, collapsible APK
- *     Source Overrides, collapsible Advanced Patch Config (`patch_options`,
- *     `extra_patches`, `additional_patch_repos`), and per-app JSON edit.
+ *   - Friendly labels with monospace key tags for APK source overrides.
+ *   - Visual editors for `additional_patch_repos`, `extra_patches` (matching
+ *     the Patches tab chips + 1-click universal Play Store blocker preset),
+ *     and `patch_options` (typed string / boolean / number rows).
+ *   - Full-width per-app JSON editor with Format JSON & Apply, plus aligned
+ *     Remove app footer.
  *   - Collapsible `download_urls` cache viewer/editor with 1-click clear.
  *   - Seamless Visual ↔ Raw JSON mode toggle.
  */
@@ -24,6 +27,8 @@ const CHANGELOG_OPTIONS = ['summary', 'full'];
 const CLI_BRANCH_OPTIONS = ['main', 'dev'];
 const OVERRIDE_KEYS = ['apkmirror_path', 'apkpure_url', 'uptodown_url', 'apkcombo_url'];
 const ADVANCED_KEYS = ['additional_patch_repos', 'extra_patches', 'patch_options'];
+const UNIVERSAL_REPO = 'MorpheApp/morphe-patches';
+const UNIVERSAL_PLAY_STORE_PATCH = 'Disable Play Store updates';
 
 /** @param {string} s */
 function escapeHtml(s) {
@@ -58,18 +63,89 @@ export function countAdvanced(app) {
 }
 
 /**
+ * Normalize `additional_patch_repos` entries into `{ repo, branch }[]` rows.
+ *
+ * @param {Array<string|{repo: string, branch?: string}>|undefined} list
+ * @returns {Array<{ repo: string, branch: string }>}
+ */
+export function normalizeAdditionalRepos(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((item) => {
+      if (typeof item === 'string') return { repo: item.trim(), branch: 'main' };
+      if (item && typeof item === 'object') {
+        return { repo: String(item.repo || '').trim(), branch: String(item.branch || 'main').trim() || 'main' };
+      }
+      return null;
+    })
+    .filter((r) => r && r.repo);
+}
+
+/**
+ * Serialize visual `{ repo, branch }` rows back into compact `config.json`
+ * entries (bare string for `main`, object otherwise).
+ *
+ * @param {Array<{ repo: string, branch: string }>} rows
+ * @returns {Array<string|{ repo: string, branch: string }>}
+ */
+export function serializeAdditionalRepos(rows) {
+  return rows
+    .filter((r) => r && r.repo.trim())
+    .map((r) => {
+      const repo = r.repo.trim();
+      const branch = (r.branch || 'main').trim() || 'main';
+      return branch === 'main' ? repo : { repo, branch };
+    });
+}
+
+/**
+ * Convert a patch option value into its typed form for `config.json`.
+ *
+ * @param {string|boolean|number} raw
+ * @param {'string'|'boolean'|'number'} type
+ * @returns {string|boolean|number}
+ */
+export function parseTypedOptionValue(raw, type) {
+  if (type === 'boolean') return raw === true || raw === 'true';
+  if (type === 'number') {
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : 0;
+  }
+  return String(raw ?? '');
+}
+
+/**
+ * Detect the value type tag of an existing patch option value.
+ *
+ * @param {any} value
+ * @returns {'string'|'boolean'|'number'}
+ */
+function optionValueType(value) {
+  if (typeof value === 'boolean') return 'boolean';
+  if (typeof value === 'number') return 'number';
+  return 'string';
+}
+
+/**
  * Build a labeled text/number input wrapped in `.cfg-field`.
  *
  * @param {object} opts
  * @returns {HTMLLabelElement}
  */
-function makeInputField({ label, value = '', type = 'text', placeholder = '', hint = '', min, max, onInput }) {
+function makeInputField({ label, codeKey = '', value = '', type = 'text', placeholder = '', hint = '', min, max, onInput }) {
   const wrap = document.createElement('label');
   wrap.className = 'cfg-field';
 
   const title = document.createElement('span');
   title.className = 'cfg-field-label';
   title.textContent = label;
+  if (codeKey) {
+    const tag = document.createElement('code');
+    tag.className = 'cfg-key-tag';
+    tag.textContent = codeKey;
+    title.appendChild(document.createTextNode(' '));
+    title.appendChild(tag);
+  }
   wrap.appendChild(title);
 
   const input = document.createElement('input');
@@ -141,6 +217,7 @@ export class ConfigEditor {
     this.data = null;
     this.mode = 'visual'; // 'visual' | 'raw'
     this._expanded = new Set();
+    this._openSections = new Set();
     this._search = '';
     this._addingApp = false;
     this._rawError = '';
@@ -170,6 +247,7 @@ export class ConfigEditor {
   clear() {
     this.data = null;
     this._expanded.clear();
+    this._openSections.clear();
     this._search = '';
     this._addingApp = false;
     this._rawError = '';
@@ -178,6 +256,14 @@ export class ConfigEditor {
 
   _emitChange() {
     this.onChange();
+  }
+
+  _bindDetailsState(det, key) {
+    if (this._openSections.has(key)) det.open = true;
+    det.addEventListener('toggle', () => {
+      if (det.open) this._openSections.add(key);
+      else this._openSections.delete(key);
+    });
   }
 
   render() {
@@ -393,7 +479,6 @@ export class ConfigEditor {
 
     section.appendChild(list);
 
-    // Search filter
     const searchEl = bar.querySelector('.cfg-search');
     searchEl.addEventListener('input', () => {
       this._search = searchEl.value;
@@ -508,7 +593,8 @@ export class ConfigEditor {
     if (app.apk_version_mode === 'experimental') badges.push('<span class="badge badge-warn">experimental</span>');
     if (app.pin_version || app.pin_patch_tag) badges.push('<span class="badge badge-muted">pinned</span>');
     if (app.min_sdk) badges.push(`<span class="badge badge-muted">API ${escapeHtml(app.min_sdk)}+</span>`);
-    if (overrideCount > 0) badges.push(`<span class="badge badge-muted">${overrideCount} override${overrideCount === 1 ? '' : 's'}</span>`);
+    if (overrideCount > 0) badges.push(`<span class="badge badge-info">${overrideCount} override${overrideCount === 1 ? '' : 's'}</span>`);
+    if (advCount > 0) badges.push(`<span class="badge badge-extra">${advCount} advanced</span>`);
 
     // Header
     const head = document.createElement('div');
@@ -641,32 +727,37 @@ export class ConfigEditor {
     }));
     body.appendChild(pinGrid);
 
-    // Collapsible APK source overrides
+    // Collapsible APK source overrides (friendly labels + monospace key tags)
     const overrides = document.createElement('details');
     overrides.className = 'cfg-details';
-    overrides.innerHTML = `<summary>APK source overrides <span class="badge badge-muted">${overrideCount} set</span></summary>`;
+    this._bindDetailsState(overrides, `${pkg}:overrides`);
+    overrides.innerHTML = `<summary>APK source overrides <span class="badge ${overrideCount > 0 ? 'badge-info' : 'badge-muted'}">${overrideCount} set</span></summary>`;
     const ovGrid = document.createElement('div');
     ovGrid.className = 'cfg-grid cfg-grid-2';
     ovGrid.appendChild(makeInputField({
-      label: 'apkmirror_path',
+      label: 'APKMirror path',
+      codeKey: 'apkmirror_path',
       value: app.apkmirror_path || '',
       placeholder: 'publisher/package',
       onInput: (v) => setOptStr('apkmirror_path', v),
     }));
     ovGrid.appendChild(makeInputField({
-      label: 'apkpure_url',
+      label: 'APKPure URL',
+      codeKey: 'apkpure_url',
       value: app.apkpure_url || '',
       placeholder: 'https://apkpure.com/...',
       onInput: (v) => setOptStr('apkpure_url', v),
     }));
     ovGrid.appendChild(makeInputField({
-      label: 'uptodown_url',
+      label: 'Uptodown URL',
+      codeKey: 'uptodown_url',
       value: app.uptodown_url || '',
       placeholder: 'https://...en.uptodown.com/android',
       onInput: (v) => setOptStr('uptodown_url', v),
     }));
     ovGrid.appendChild(makeInputField({
-      label: 'apkcombo_url',
+      label: 'APKCombo URL',
+      codeKey: 'apkcombo_url',
       value: app.apkcombo_url || '',
       placeholder: 'https://apkcombo.com/...',
       onInput: (v) => setOptStr('apkcombo_url', v),
@@ -674,60 +765,18 @@ export class ConfigEditor {
     overrides.appendChild(ovGrid);
     body.appendChild(overrides);
 
-    // Collapsible Advanced patch config (JSON editors)
+    // Collapsible Visual Advanced patch config
     const adv = document.createElement('details');
     adv.className = 'cfg-details';
-    adv.innerHTML = `<summary>Advanced patch config <span class="badge badge-muted">${advCount} set</span></summary>`;
-    const advWrap = document.createElement('div');
-    advWrap.className = 'cfg-adv-stack';
-    const addJsonField = (key, label, placeholder) => {
-      const wrap = document.createElement('div');
-      wrap.className = 'cfg-field';
-      const lbl = document.createElement('span');
-      lbl.className = 'cfg-field-label';
-      lbl.textContent = label;
-      const ta = document.createElement('textarea');
-      ta.className = 'cfg-json-ta';
-      ta.spellcheck = false;
-      ta.rows = app[key] !== undefined ? Math.min(8, JSON.stringify(app[key], null, 2).split('\n').length + 1) : 2;
-      ta.placeholder = placeholder;
-      ta.value = app[key] !== undefined ? JSON.stringify(app[key], null, 2) : '';
-      const err = document.createElement('small');
-      err.className = 'cfg-json-err';
-      err.hidden = true;
-      ta.addEventListener('input', () => {
-        const trimmed = ta.value.trim();
-        if (!trimmed) {
-          delete app[key];
-          err.hidden = true;
-          this._emitChange();
-          return;
-        }
-        try {
-          app[key] = JSON.parse(trimmed);
-          err.hidden = true;
-          this._emitChange();
-        } catch (e) {
-          err.hidden = false;
-          err.textContent = `Invalid JSON: ${e.message}`;
-        }
-      });
-      wrap.appendChild(lbl);
-      wrap.appendChild(ta);
-      wrap.appendChild(err);
-      advWrap.appendChild(wrap);
-    };
-    addJsonField('additional_patch_repos', 'additional_patch_repos (JSON array)', '["owner/extra-patches"]');
-    addJsonField('extra_patches', 'extra_patches (JSON object)', '{"owner/repo": ["Patch name"]}');
-    addJsonField('patch_options', 'patch_options (JSON object)', '{"Patch name": {"key": "value"}}');
-    adv.appendChild(advWrap);
+    this._bindDetailsState(adv, `${pkg}:adv`);
+    adv.innerHTML = `<summary>Advanced patch config <span class="badge ${advCount > 0 ? 'badge-extra' : 'badge-muted'}">${advCount} set</span></summary>`;
+    adv.appendChild(this._renderAdvancedVisual(pkg, app));
     body.appendChild(adv);
 
-    // Per-app raw JSON + Remove
-    const foot = document.createElement('div');
-    foot.className = 'cfg-app-foot';
+    // Full-width Per-app raw JSON editor with Format JSON & Apply
     const rawDet = document.createElement('details');
     rawDet.className = 'cfg-details cfg-app-raw';
+    this._bindDetailsState(rawDet, `${pkg}:raw`);
     rawDet.innerHTML = '<summary>Edit this app as JSON</summary>';
     const rawTa = document.createElement('textarea');
     rawTa.className = 'cfg-json-ta';
@@ -737,12 +786,22 @@ export class ConfigEditor {
     const rawErr = document.createElement('small');
     rawErr.className = 'cfg-json-err';
     rawErr.hidden = true;
-    const applyBtn = document.createElement('button');
-    applyBtn.type = 'button';
-    applyBtn.className = 'btn btn-compact primary';
-    applyBtn.textContent = 'Apply app JSON';
-    applyBtn.style.marginTop = '8px';
-    applyBtn.addEventListener('click', () => {
+    const rawActions = document.createElement('div');
+    rawActions.className = 'cfg-raw-actions';
+    rawActions.innerHTML = `
+      <button class="btn btn-compact" type="button" data-action="format">Format JSON</button>
+      <button class="btn btn-compact primary" type="button" data-action="apply">Apply app JSON</button>
+    `;
+    rawActions.querySelector('[data-action="format"]').addEventListener('click', () => {
+      try {
+        rawTa.value = JSON.stringify(JSON.parse(rawTa.value), null, 2);
+        rawErr.hidden = true;
+      } catch (e) {
+        rawErr.hidden = false;
+        rawErr.textContent = `Invalid JSON: ${e.message}`;
+      }
+    });
+    rawActions.querySelector('[data-action="apply"]').addEventListener('click', () => {
       try {
         const parsed = JSON.parse(rawTa.value);
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -759,8 +818,15 @@ export class ConfigEditor {
     });
     rawDet.appendChild(rawTa);
     rawDet.appendChild(rawErr);
-    rawDet.appendChild(applyBtn);
+    rawDet.appendChild(rawActions);
+    body.appendChild(rawDet);
 
+    // Clean dedicated footer bar for destructive action
+    const foot = document.createElement('div');
+    foot.className = 'cfg-app-foot';
+    const footNote = document.createElement('span');
+    footNote.className = 'muted small';
+    footNote.innerHTML = `Package: <code>${escapeHtml(pkg)}</code>`;
     const removeBtn = document.createElement('button');
     removeBtn.type = 'button';
     removeBtn.className = 'btn btn-compact btn-danger';
@@ -772,13 +838,295 @@ export class ConfigEditor {
       this._emitChange();
       this.render();
     });
-
-    foot.appendChild(rawDet);
+    foot.appendChild(footNote);
     foot.appendChild(removeBtn);
     body.appendChild(foot);
 
     card.appendChild(body);
     return card;
+  }
+
+  _renderAdvancedVisual(pkg, app) {
+    const stack = document.createElement('div');
+    stack.className = 'cfg-adv-stack';
+
+    const hasAdditional = Array.isArray(app.additional_patch_repos) && app.additional_patch_repos.length > 0;
+    const hasExtra = app.extra_patches && typeof app.extra_patches === 'object' && Object.keys(app.extra_patches).length > 0;
+    if (hasAdditional && hasExtra) {
+      const warn = document.createElement('div');
+      warn.className = 'alert error hint-compact';
+      warn.textContent = 'Do not combine additional_patch_repos and extra_patches on the same app — remove one.';
+      stack.appendChild(warn);
+    }
+
+    // 1. additional_patch_repos (visual rows)
+    const addBlock = document.createElement('div');
+    addBlock.className = 'cfg-adv-group';
+    const addHead = document.createElement('div');
+    addHead.className = 'cfg-adv-head';
+    addHead.innerHTML = '<span class="cfg-field-label">Additional patch repos <code class="cfg-key-tag">additional_patch_repos</code></span><span class="muted small">Managed bundles (do not combine with extra_patches)</span>';
+    addBlock.appendChild(addHead);
+
+    const rows = normalizeAdditionalRepos(app.additional_patch_repos);
+    const commitRows = (nextRows) => {
+      const serialized = serializeAdditionalRepos(nextRows);
+      if (serialized.length > 0) app.additional_patch_repos = serialized;
+      else delete app.additional_patch_repos;
+      this._emitChange();
+      this.render();
+    };
+    if (rows.length > 0) {
+      const list = document.createElement('div');
+      list.className = 'cfg-row-list';
+      rows.forEach((row, idx) => {
+        const el = document.createElement('div');
+        el.className = 'cfg-inline-row';
+        const repoIn = document.createElement('input');
+        repoIn.type = 'text';
+        repoIn.value = row.repo;
+        repoIn.placeholder = 'owner/repo';
+        repoIn.addEventListener('change', () => {
+          rows[idx].repo = repoIn.value.trim();
+          commitRows(rows);
+        });
+        const brIn = document.createElement('input');
+        brIn.type = 'text';
+        brIn.value = row.branch;
+        brIn.className = 'cfg-branch-in';
+        brIn.placeholder = 'main';
+        brIn.addEventListener('change', () => {
+          rows[idx].branch = brIn.value.trim() || 'main';
+          commitRows(rows);
+        });
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'btn btn-compact btn-subtle';
+        rm.textContent = 'Remove';
+        rm.addEventListener('click', () => {
+          rows.splice(idx, 1);
+          commitRows(rows);
+        });
+        el.appendChild(repoIn);
+        el.appendChild(brIn);
+        el.appendChild(rm);
+        list.appendChild(el);
+      });
+      addBlock.appendChild(list);
+    }
+    const addRepoRow = document.createElement('div');
+    addRepoRow.className = 'cfg-inline-row cfg-add-row';
+    addRepoRow.innerHTML = `
+      <input type="text" data-k="repo" placeholder="owner/extra-patches" />
+      <input type="text" data-k="branch" class="cfg-branch-in" value="main" placeholder="branch" />
+      <button class="btn btn-compact" type="button" data-action="add">+ Add repo</button>
+    `;
+    addRepoRow.querySelector('[data-action="add"]').addEventListener('click', () => {
+      const r = addRepoRow.querySelector('[data-k="repo"]').value.trim();
+      const b = addRepoRow.querySelector('[data-k="branch"]').value.trim() || 'main';
+      if (!r) return;
+      commitRows([...rows, { repo: r, branch: b }]);
+    });
+    addBlock.appendChild(addRepoRow);
+    stack.appendChild(addBlock);
+
+    // 2. extra_patches (matching violet chips from Patches tab)
+    const exBlock = document.createElement('div');
+    exBlock.className = 'cfg-adv-group';
+    const exHead = document.createElement('div');
+    exHead.className = 'cfg-adv-head';
+    exHead.innerHTML = '<span class="cfg-field-label">Extra patches <code class="cfg-key-tag">extra_patches</code></span>';
+    const alreadyHasUniversal = Boolean(
+      app.extra_patches?.[UNIVERSAL_REPO]?.includes(UNIVERSAL_PLAY_STORE_PATCH),
+    );
+    if (!alreadyHasUniversal && !app.source_package && !hasAdditional) {
+      const preset = document.createElement('button');
+      preset.type = 'button';
+      preset.className = 'btn btn-compact';
+      preset.textContent = '+ Disable Play Store updates';
+      preset.addEventListener('click', () => {
+        if (!app.extra_patches) app.extra_patches = {};
+        const arr = app.extra_patches[UNIVERSAL_REPO] || [];
+        if (!arr.includes(UNIVERSAL_PLAY_STORE_PATCH)) arr.push(UNIVERSAL_PLAY_STORE_PATCH);
+        app.extra_patches[UNIVERSAL_REPO] = arr;
+        this._emitChange();
+        this.render();
+      });
+      exHead.appendChild(preset);
+    }
+    exBlock.appendChild(exHead);
+
+    if (hasExtra) {
+      const exList = document.createElement('div');
+      exList.className = 'extra-patches-list';
+      for (const [repo, names] of Object.entries(app.extra_patches)) {
+        if (!Array.isArray(names)) continue;
+        names.forEach((name, idx) => {
+          const chip = document.createElement('div');
+          chip.className = 'extra-patch-chip cfg-extra-chip';
+          chip.innerHTML = `<span><strong>${escapeHtml(name)}</strong> <span class="badge badge-extra">extra_patches</span> <code class="extra-patch-repo">${escapeHtml(repo)}</code></span>`;
+          const rm = document.createElement('button');
+          rm.type = 'button';
+          rm.className = 'btn btn-compact btn-subtle';
+          rm.textContent = 'Remove';
+          rm.addEventListener('click', () => {
+            app.extra_patches[repo].splice(idx, 1);
+            if (app.extra_patches[repo].length === 0) delete app.extra_patches[repo];
+            if (Object.keys(app.extra_patches).length === 0) delete app.extra_patches;
+            this._emitChange();
+            this.render();
+          });
+          chip.appendChild(rm);
+          exList.appendChild(chip);
+        });
+      }
+      exBlock.appendChild(exList);
+    }
+    const addExRow = document.createElement('div');
+    addExRow.className = 'cfg-inline-row cfg-add-row';
+    addExRow.innerHTML = `
+      <input type="text" data-k="repo" placeholder="MorpheApp/morphe-patches" />
+      <input type="text" data-k="patch" placeholder="Exact patch name" />
+      <button class="btn btn-compact" type="button" data-action="add">+ Add patch</button>
+    `;
+    addExRow.querySelector('[data-action="add"]').addEventListener('click', () => {
+      const r = addExRow.querySelector('[data-k="repo"]').value.trim();
+      const p = addExRow.querySelector('[data-k="patch"]').value.trim();
+      if (!r || !p) return;
+      if (!app.extra_patches) app.extra_patches = {};
+      if (!Array.isArray(app.extra_patches[r])) app.extra_patches[r] = [];
+      if (!app.extra_patches[r].includes(p)) app.extra_patches[r].push(p);
+      this._emitChange();
+      this.render();
+    });
+    exBlock.appendChild(addExRow);
+    stack.appendChild(exBlock);
+
+    // 3. patch_options (grouped typed key/value rows)
+    const optBlock = document.createElement('div');
+    optBlock.className = 'cfg-adv-group';
+    const optHead = document.createElement('div');
+    optHead.className = 'cfg-adv-head';
+    optHead.innerHTML = '<span class="cfg-field-label">Patch options <code class="cfg-key-tag">patch_options</code></span><span class="muted small">Typed key/value settings per patch</span>';
+    optBlock.appendChild(optHead);
+
+    const optMap = app.patch_options && typeof app.patch_options === 'object' ? app.patch_options : {};
+    for (const [patchName, settings] of Object.entries(optMap)) {
+      if (!settings || typeof settings !== 'object') continue;
+      const grp = document.createElement('div');
+      grp.className = 'cfg-opt-group';
+      const grpHead = document.createElement('div');
+      grpHead.className = 'cfg-opt-group-head';
+      grpHead.innerHTML = `<strong>${escapeHtml(patchName)}</strong>`;
+      const rmGrp = document.createElement('button');
+      rmGrp.type = 'button';
+      rmGrp.className = 'btn btn-compact btn-subtle';
+      rmGrp.textContent = 'Remove group';
+      rmGrp.addEventListener('click', () => {
+        delete app.patch_options[patchName];
+        if (Object.keys(app.patch_options).length === 0) delete app.patch_options;
+        this._emitChange();
+        this.render();
+      });
+      grpHead.appendChild(rmGrp);
+      grp.appendChild(grpHead);
+
+      for (const [optKey, optVal] of Object.entries(settings)) {
+        const curType = optionValueType(optVal);
+        const row = document.createElement('div');
+        row.className = 'cfg-opt-row';
+        const keyCode = document.createElement('code');
+        keyCode.className = 'cfg-opt-key';
+        keyCode.textContent = optKey;
+
+        const typeSel = document.createElement('select');
+        typeSel.className = 'cfg-opt-type';
+        for (const t of ['string', 'boolean', 'number']) {
+          const o = document.createElement('option');
+          o.value = t;
+          o.textContent = t;
+          if (t === curType) o.selected = true;
+          typeSel.appendChild(o);
+        }
+
+        let valControl;
+        if (curType === 'boolean') {
+          valControl = document.createElement('select');
+          for (const b of ['true', 'false']) {
+            const o = document.createElement('option');
+            o.value = b;
+            o.textContent = b;
+            if (String(optVal) === b) o.selected = true;
+            valControl.appendChild(o);
+          }
+          valControl.addEventListener('change', () => {
+            app.patch_options[patchName][optKey] = parseTypedOptionValue(valControl.value, 'boolean');
+            this._emitChange();
+          });
+        } else {
+          valControl = document.createElement('input');
+          valControl.type = curType === 'number' ? 'number' : 'text';
+          valControl.value = String(optVal);
+          valControl.addEventListener('input', () => {
+            app.patch_options[patchName][optKey] = parseTypedOptionValue(valControl.value, curType);
+            this._emitChange();
+          });
+        }
+
+        typeSel.addEventListener('change', () => {
+          app.patch_options[patchName][optKey] = parseTypedOptionValue(
+            typeSel.value === 'boolean' ? 'true' : (typeSel.value === 'number' ? 0 : String(optVal)),
+            typeSel.value,
+          );
+          this._emitChange();
+          this.render();
+        });
+
+        const rmOpt = document.createElement('button');
+        rmOpt.type = 'button';
+        rmOpt.className = 'btn btn-compact btn-subtle';
+        rmOpt.textContent = '×';
+        rmOpt.title = `Remove ${optKey}`;
+        rmOpt.addEventListener('click', () => {
+          delete app.patch_options[patchName][optKey];
+          if (Object.keys(app.patch_options[patchName]).length === 0) delete app.patch_options[patchName];
+          if (Object.keys(app.patch_options || {}).length === 0) delete app.patch_options;
+          this._emitChange();
+          this.render();
+        });
+
+        row.appendChild(keyCode);
+        row.appendChild(typeSel);
+        row.appendChild(valControl);
+        row.appendChild(rmOpt);
+        grp.appendChild(row);
+      }
+
+      optBlock.appendChild(grp);
+    }
+
+    const addOptRow = document.createElement('div');
+    addOptRow.className = 'cfg-inline-row cfg-add-row cfg-add-opt-row';
+    addOptRow.innerHTML = `
+      <input type="text" data-k="patch" placeholder="Patch name (e.g. GmsCore support)" />
+      <input type="text" data-k="key" placeholder="Option key" />
+      <input type="text" data-k="val" placeholder="Value" />
+      <button class="btn btn-compact" type="button" data-action="add">+ Add option</button>
+    `;
+    addOptRow.querySelector('[data-action="add"]').addEventListener('click', () => {
+      const pn = addOptRow.querySelector('[data-k="patch"]').value.trim();
+      const k = addOptRow.querySelector('[data-k="key"]').value.trim();
+      const v = addOptRow.querySelector('[data-k="val"]').value;
+      if (!pn || !k) return;
+      if (!app.patch_options) app.patch_options = {};
+      if (!app.patch_options[pn]) app.patch_options[pn] = {};
+      app.patch_options[pn][k] = v;
+      this._emitChange();
+      this.render();
+    });
+    optBlock.appendChild(addOptRow);
+    stack.appendChild(optBlock);
+
+    return stack;
   }
 
   _renderDownloadUrlsCard() {
@@ -792,6 +1140,7 @@ export class ConfigEditor {
 
     const det = document.createElement('details');
     det.className = 'cfg-card cfg-cache-card';
+    this._bindDetailsState(det, '__cache__');
     det.innerHTML = `
       <summary>
         <span><strong>Resolved APK URL cache</strong> <span class="muted small">(<code>download_urls</code>)</span></span>

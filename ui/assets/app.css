@@ -1323,10 +1323,127 @@ label.btn { cursor: pointer; }
   margin-right: 4px;
 }
 .cfg-details[open] > summary::before { transform: rotate(45deg); }
+.cfg-details[open] > summary {
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--color-border);
+}
 .cfg-details[open] > .cfg-grid,
-.cfg-details[open] > .cfg-adv-stack { padding-bottom: 12px; }
+.cfg-details[open] > .cfg-adv-stack { padding-bottom: 14px; }
 .cfg-details[open] > .cfg-json-ta { margin-bottom: 8px; }
-.cfg-adv-stack { display: flex; flex-direction: column; gap: 10px; }
+
+.cfg-key-tag {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 6px;
+  margin-left: 2px;
+  opacity: 0.85;
+}
+
+.cfg-adv-stack { display: flex; flex-direction: column; gap: 14px; }
+.cfg-adv-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-md);
+}
+.cfg-adv-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+.cfg-row-list { display: flex; flex-direction: column; gap: 6px; }
+.cfg-inline-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.cfg-add-opt-row {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr) minmax(0, 0.9fr) auto;
+}
+.cfg-inline-row input {
+  width: 100%;
+  padding: 6px 10px;
+  background: var(--color-bg);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-md);
+  font: inherit;
+  font-size: var(--fs-xs);
+}
+.cfg-inline-row input:focus { outline: none; border-color: var(--color-link); box-shadow: var(--shadow-focus); }
+.cfg-extra-chip {
+  padding: 6px 10px;
+  border-radius: var(--r-md);
+  background: var(--color-bg-subtle);
+  border: 1px solid rgba(139, 92, 246, .28);
+}
+
+.cfg-opt-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: var(--r-md);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+}
+.cfg-opt-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+}
+.cfg-opt-row {
+  display: grid;
+  grid-template-columns: minmax(110px, auto) 92px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.cfg-opt-key { font-size: 11.5px; padding: 4px 8px; }
+.cfg-opt-row input,
+.cfg-opt-row select {
+  width: 100%;
+  padding: 6px 9px;
+  background: var(--color-bg-elevated);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-sm);
+  font: inherit;
+  font-size: var(--fs-xs);
+}
+.cfg-opt-row select {
+  padding-right: 26px;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%2398a9c4' d='M6 8.5L1.5 4h9z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 11px;
+}
+.cfg-opt-row > button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+}
+.cfg-opt-row input:focus,
+.cfg-opt-row select:focus { outline: none; border-color: var(--color-link); box-shadow: var(--shadow-focus); }
+
+.cfg-raw-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  padding-bottom: 12px;
+}
 
 .cfg-json-ta,
 .raw-json-textarea {
@@ -1340,16 +1457,21 @@ label.btn { cursor: pointer; }
 
 .cfg-app-foot {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
-  padding-top: var(--sp-2);
+  padding-top: var(--sp-3);
   border-top: 1px dashed var(--color-border);
   flex-wrap: wrap;
 }
-.cfg-app-raw { flex: 1; min-width: 240px; }
-.cfg-app-raw[open] { padding-bottom: 10px; }
+.cfg-app-raw { width: 100%; }
 .cfg-add-foot { display: flex; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-3); }
+
+@media (max-width: 720px) {
+  .cfg-inline-row,
+  .cfg-add-opt-row,
+  .cfg-opt-row { grid-template-columns: 1fr; }
+}
 
 .btn-danger { color: var(--color-error-text); border-color: rgba(239, 68, 68, .35); }
 .btn-danger:hover { background: var(--color-error-bg); border-color: var(--color-error-border); }

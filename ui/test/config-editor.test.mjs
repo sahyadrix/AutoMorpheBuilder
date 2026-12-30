@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { countOverrides, countAdvanced } from '../assets/config-editor.js';
+import {
+  countOverrides,
+  countAdvanced,
+  normalizeAdditionalRepos,
+  serializeAdditionalRepos,
+  parseTypedOptionValue,
+} from '../assets/config-editor.js';
 
 test('countOverrides counts only configured optional APK source overrides', () => {
   assert.equal(countOverrides({}), 0);
@@ -24,4 +30,21 @@ test('countAdvanced counts additional_patch_repos, extra_patches, and patch_opti
     extra_patches: { 'o/x': ['P'] },
     patch_options: { P: { k: 'v' } },
   }), 3);
+});
+
+test('normalizeAdditionalRepos and serializeAdditionalRepos keep main compact', () => {
+  const rows = normalizeAdditionalRepos(['owner/a', { repo: 'owner/b', branch: 'dev' }]);
+  assert.deepEqual(rows, [
+    { repo: 'owner/a', branch: 'main' },
+    { repo: 'owner/b', branch: 'dev' },
+  ]);
+  assert.deepEqual(serializeAdditionalRepos(rows), ['owner/a', { repo: 'owner/b', branch: 'dev' }]);
+});
+
+test('parseTypedOptionValue converts string, boolean, and number values cleanly', () => {
+  assert.equal(parseTypedOptionValue('8', 'string'), '8');
+  assert.equal(parseTypedOptionValue('true', 'boolean'), true);
+  assert.equal(parseTypedOptionValue('false', 'boolean'), false);
+  assert.equal(parseTypedOptionValue('42.5', 'number'), 42.5);
+  assert.equal(parseTypedOptionValue('bad', 'number'), 0);
 });
