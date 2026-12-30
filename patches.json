@@ -630,7 +630,7 @@
       "Smaller stories row": true,
       "Sound in the open chat": true,
       "Special contacts": true,
-      "Spoof package version": false,
+      "Spoof package version": true,
       "Square chat bubbles": true,
       "Square profile pictures": true,
       "Stop ad attribution uploads": true,
