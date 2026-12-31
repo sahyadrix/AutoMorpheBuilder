@@ -38,16 +38,21 @@
         }
       }
     },
-    "com.google.android.apps.photos.x0r": {
+    "app.morphe.android.apps.photos": {
       "source_package": "com.google.android.apps.photos",
       "name": "gphotos",
-      "repo": "k4z3x0r/kazexor-patches",
+      "repo": "likhsout/google-photonest",
       "branch": "main",
       "apkmirror_path": "google-inc/photos",
       "display_name": "Photos",
       "patch_options": {
-        "GmsCore / MicroG-RE support": {
-          "microgVariant": "morphe_gms"
+        "MicroG support": {
+          "package-name": "app.morphe.android.apps.photos",
+          "gms-provider": "app.morphe"
+        },
+        "Custom branding": {
+          "app-name": "Photos",
+          "change-icon": false
         }
       }
     },
@@ -197,6 +202,14 @@
       "branch": "main",
       "apkmirror_path": "truecaller/truecaller-spam-call-blocker",
       "display_name": "Truecaller"
+    },
+    "com.google.android.apps.magazines.morphe": {
+      "source_package": "com.google.android.apps.magazines",
+      "name": "google-news",
+      "repo": "michalzembron/michal-morphe-patches",
+      "branch": "main",
+      "apkmirror_path": "google-inc/google-news",
+      "display_name": "Google News"
     }
   },
   "cli": {
