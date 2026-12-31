@@ -10,6 +10,7 @@
       "branch": "main",
       "apk_version_mode": "experimental",
       "apkmirror_path": "google-inc/youtube",
+      "uptodown_url": "https://youtube.en.uptodown.com/android",
       "display_name": "YouTube"
     },
     "com.google.android.apps.youtube.music": {
@@ -18,6 +19,7 @@
       "branch": "main",
       "apk_version_mode": "experimental",
       "apkmirror_path": "google-inc/youtube-music",
+      "uptodown_url": "https://youtube-music.en.uptodown.com/android",
       "display_name": "YouTube Music"
     },
     "com.reddit.frontpage": {
@@ -25,6 +27,7 @@
       "repo": "MorpheApp/morphe-patches",
       "branch": "main",
       "apkmirror_path": "redditinc/reddit",
+      "uptodown_url": "https://reddit-official-app.en.uptodown.com/android",
       "display_name": "Reddit"
     },
     "com.thesortdapp.sortd": {
@@ -44,6 +47,7 @@
       "repo": "likhsout/google-photonest",
       "branch": "main",
       "apkmirror_path": "google-inc/photos",
+      "uptodown_url": "https://google-photos.en.uptodown.com/android",
       "display_name": "Photos",
       "patch_options": {
         "MicroG support": {
@@ -65,6 +69,7 @@
       "repo": "hxreborn/morphe-patches",
       "branch": "main",
       "apkmirror_path": "tradingview-inc/tradingview",
+      "uptodown_url": "https://tradingview.en.uptodown.com/android",
       "display_name": "TradingView",
       "patch_options": {
         "GmsCore support": {
@@ -77,6 +82,7 @@
       "repo": "SysAdminDoc/HushMessenger",
       "branch": "main",
       "apkmirror_path": "facebook-2/messenger",
+      "uptodown_url": "https://facebook-messenger.en.uptodown.com/android",
       "display_name": "Messenger",
       "patch_options": {
         "GmsCore support": {
@@ -89,6 +95,7 @@
       "repo": "crimera/piko",
       "branch": "main",
       "apkmirror_path": "x-corp/twitter",
+      "uptodown_url": "https://twitter.en.uptodown.com/android",
       "display_name": "X"
     },
     "eu.duong.imagedatefixer": {
@@ -96,6 +103,7 @@
       "repo": "WaggBR/Wagg13Patch_Morphe",
       "branch": "main",
       "apkmirror_path": "jd-android-apps/image-video-date-fixer",
+      "uptodown_url": "https://image-and-video-date-fixer.en.uptodown.com/android",
       "display_name": "Image & Video Date Fixer",
       "extra_patches": {
         "MorpheApp/morphe-patches": [
@@ -108,6 +116,7 @@
       "repo": "mich111discord/mightymichs-patches",
       "branch": "main",
       "apkmirror_path": "adobe/lightroom",
+      "uptodown_url": "https://adobe-lightroom-mobile.en.uptodown.com/android",
       "display_name": "Lightroom"
     },
     "ch.protonvpn.android": {
@@ -115,6 +124,7 @@
       "repo": "hxreborn/morphe-patches",
       "branch": "main",
       "apkmirror_path": "proton-technologies-ag/protonvpn-secure-and-free-vpn",
+      "uptodown_url": "https://protonvpn.en.uptodown.com/android",
       "display_name": "Proton VPN",
       "patch_options": {
         "GmsCore support": {
@@ -126,6 +136,7 @@
       "name": "action-notch",
       "repo": "rimixyz/morphe-patches",
       "branch": "main",
+      "uptodown_url": "https://action-notch.en.uptodown.com/android",
       "display_name": "Action Notch",
       "extra_patches": {
         "MorpheApp/morphe-patches": [
@@ -138,6 +149,7 @@
       "repo": "durgesh0505/chiggi_morphe_patches",
       "branch": "main",
       "apkmirror_path": "bytedance-pte-ltd/capcut-video-editor",
+      "uptodown_url": "https://capcut.en.uptodown.com/android",
       "display_name": "CapCut"
     },
     "com.facebook.katana": {
@@ -145,6 +157,7 @@
       "repo": "SysAdminDoc/Hushfacebook",
       "branch": "main",
       "apkmirror_path": "facebook-2/facebook",
+      "uptodown_url": "https://facebook.en.uptodown.com/android",
       "display_name": "Facebook"
     },
     "org.kustom.widget": {
@@ -165,6 +178,7 @@
       "repo": "bearinmindcat/morphe-patches",
       "branch": "main",
       "apkmirror_path": "google-inc/maps",
+      "uptodown_url": "https://google-maps.en.uptodown.com/android",
       "display_name": "Google Maps",
       "patch_options": {
         "Change app name": {
@@ -177,6 +191,7 @@
       "repo": "hxreborn/morphe-patches",
       "branch": "main",
       "apkmirror_path": "maxmpz/poweramp-equalizer",
+      "uptodown_url": "https://poweramp-equalizer.en.uptodown.com/android",
       "display_name": "Poweramp Equalizer"
     },
     "dev.jz6.com.google.android.inputmethod.latin": {
@@ -192,6 +207,7 @@
       "repo": "heval99/Heval-Morphe-Patches",
       "branch": "main",
       "apkmirror_path": "truecaller/truecaller-spam-call-blocker",
+      "uptodown_url": "https://truecaller.en.uptodown.com/android",
       "display_name": "Truecaller"
     },
     "com.google.android.apps.magazines.morphe": {
@@ -200,6 +216,7 @@
       "repo": "michalzembron/michal-morphe-patches",
       "branch": "main",
       "apkmirror_path": "google-inc/google-news",
+      "uptodown_url": "https://google-play-newsstand.en.uptodown.com/android",
       "display_name": "Google News"
     }
   },

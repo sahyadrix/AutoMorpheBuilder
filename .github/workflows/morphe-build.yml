@@ -258,10 +258,10 @@ jobs:
           SKIP_LIST: ${{ steps.filter.outputs.skip-list }}
           ANDROID_HOME: /tmp/android-sdk
           ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION }}
-          # Fail fast at 120s so one slow APK never stalls Wave 1.
+          # Fail fast at 90s so one slow APK never stalls Wave 1.
           # Hybrid dynamic cap: pre-download min(N, 18) apps with concurrency=8;
           # apps 19..N download in their own build runners with fresh IPs.
-          PRE_DOWNLOAD_TIMEOUT_SECONDS: '120'
+          PRE_DOWNLOAD_TIMEOUT_SECONDS: '90'
           PRE_DOWNLOAD_MAX_APPS: '18'
           PRE_DOWNLOAD_CONCURRENCY: '8'
         run: bash .github/scripts/pipeline/pre_download_apks.sh

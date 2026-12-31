@@ -166,7 +166,7 @@ const TIMEOUTS = {
   commandDefault:     120_000,   // runCommand fallback when no override given.
   playwrightDownload:  60_000,   // page.waitForEvent('download') ceiling.
   apkpureVariants:     60_000,   // all of APKPure's other variants of one version, together.
-  totalDownload:      300_000,   // download(): best effort ceiling (caller kills at 600 s).
+  totalDownload:      180_000,   // download(): best effort ceiling (caller kills at 600 s).
   minStepRemaining:    30_000,   // do not start a new step with less than this left.
 };
 
