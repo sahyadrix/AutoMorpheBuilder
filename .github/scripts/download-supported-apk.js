@@ -6,7 +6,7 @@
  * validate archives, merge bundles, then verify the exact final package,
  * version and architecture. Pins never silently change version.
  * Required env: APP_ID, TARGET_VERSION, APKS_DIR, TOOLS_DIR, GITHUB_OUTPUT.
- * Optional env: APKEDITOR_JAR, MANUAL_URL, RUNNER_TEMP,
+ * Optional env: APKEDITOR_JAR, MANUAL_URL, RUNNER_TEMP, KEEP_LOCALES,
  * FRESH_DOWNLOAD (1 = ignore the APKS_DIR cache (and delete what it holds), the
  * pre-downloaded TOOLS_DIR/apks files and the downloader's URL caches; the retry after a patch fingerprint failure).
  * Outputs: apk, version, source (cache | preloaded | download): where the original came from.
@@ -163,15 +163,6 @@ function readApkVersion(apkPath) {
 }
 
 /**
- * Merge a split package with APKEditor. Returns true on success (writes
- * `outApk`), false otherwise. Mirrors merge_split_package_with_apkeditor.
- *
- * The flag set lives in `apkeditorMergeArgs`, which documents why the
- * merge keeps the bundle's `META-INF`: patches may read the original
- * APK's metadata, and morphe-desktop's signer replaces the v1
- * signature files, so keeping it ships nothing stale.
- */
-/**
  * Copy a split bundle to RUNNER_TEMP and remove unused locale config splits
  * before APKEditor merges them, shrinking uncompressed `resources.arsc` on
  * multi-language bundles without touching the cached signed original.
@@ -217,6 +208,15 @@ function preparePrunedBundle(splitPkg) {
   }
 }
 
+/**
+ * Merge a split package with APKEditor. Returns true on success (writes
+ * `outApk`), false otherwise. Mirrors merge_split_package_with_apkeditor.
+ *
+ * The flag set lives in `apkeditorMergeArgs`, which documents why the
+ * merge keeps the bundle's `META-INF`: patches may read the original
+ * APK's metadata, and morphe-desktop's signer replaces the v1
+ * signature files, so keeping it ships nothing stale.
+ */
 function mergeSplitPackageWithApkeditor(splitPkg, outApk) {
   if (!APKEDITOR_JAR || !fs.existsSync(APKEDITOR_JAR)) {
     console.error('APKEditor jar not available; cannot merge split package.');
