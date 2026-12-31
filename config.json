@@ -105,15 +105,10 @@
     },
     "com.adobe.lrmobile": {
       "name": "lightroom",
-      "repo": "WaggBR/Wagg13Patch_Morphe",
+      "repo": "mich111discord/mightymichs-patches",
       "branch": "main",
       "apkmirror_path": "adobe/lightroom",
-      "display_name": "Lightroom",
-      "extra_patches": {
-        "MorpheApp/morphe-patches": [
-          "Disable Play Store updates"
-        ]
-      }
+      "display_name": "Lightroom"
     },
     "ch.protonvpn.android": {
       "name": "protonvpn",
