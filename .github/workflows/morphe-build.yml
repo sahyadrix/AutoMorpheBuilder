@@ -301,7 +301,7 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # Job 3: build
-  # Matrix job (up to 10 apps in parallel). Downloads/restores each app's APK,
+  # Matrix job (up to 18 apps in parallel). Downloads/restores each app's APK,
   # captures unpinned signer fingerprints (TOFU), patches with morphe-desktop,
   # retries on a fresh download if a cached APK fails, strips unused native ABIs
   # (keep arm64-v8a only) in-place before signing, signs in parallel (using the
@@ -546,6 +546,7 @@ jobs:
           PATCH_REPO: ${{ matrix.patchRepo }}
           MANUAL_URL: ${{ steps.targetver_prep.outputs.url }}
           RUNNER_TEMP: ${{ runner.temp }}
+          KEEP_LOCALES: ${{ vars.KEEP_LOCALES || 'en' }}
         run: node "$GITHUB_WORKSPACE/.github/scripts/download-supported-apk.js"
 
       # Trust-On-First-Use (TOFU): if this app's package has no pinned SHA-256 yet in
@@ -667,6 +668,7 @@ jobs:
           PATCH_SLUG: ${{ matrix.patchSlug }}
           MANUAL_URL: ${{ steps.targetver_prep.outputs.url }}
           RUNNER_TEMP: ${{ runner.temp }}
+          KEEP_LOCALES: ${{ vars.KEEP_LOCALES || 'en' }}
           ANDROID_HOME: /tmp/android-sdk
           ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION }}
           EXTRA_PATCH_TAGS: ${{ toJSON(matrix.extraTags) }}
@@ -681,7 +683,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ${{ env.APKS_DIR }}
-          key: apk-${{ matrix.appId }}-${{ steps.targetver.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: apk-${{ matrix.appId }}-${{ steps.targetver.outputs.version }}-arm64-v1-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Fail the build if patching ${{ matrix.name }} failed
         if: ${{ !cancelled() && steps.patch.outcome == 'failure' && steps.retry.outcome != 'success' }}
