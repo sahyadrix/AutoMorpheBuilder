@@ -215,14 +215,15 @@ export function analyzeAppPatches({ appConfig = null, patchToggles = {}, meta = 
 
   // 3. Play Store update blockers on cloned apps (unnecessary)
   const enabledShields = enabledNames.filter((n) => PLAY_STORE_SHIELD_NAMES.has(n.toLowerCase()));
-  const hasExtraPlayStoreDisable = Boolean(
-    appConfig?.extra_patches && Object.values(appConfig.extra_patches).some(
-      (list) => Array.isArray(list) && list.some((p) => String(p).toLowerCase() === 'disable play store updates'),
-    ),
-  );
+  const extraShieldNames = appConfig?.extra_patches
+    ? Object.values(appConfig.extra_patches).flatMap((list) =>
+      Array.isArray(list)
+        ? list.map((p) => String(p)).filter((p) => PLAY_STORE_SHIELD_NAMES.has(p.toLowerCase()))
+        : [])
+    : [];
 
-  if (isCloned && (enabledShields.length > 0 || hasExtraPlayStoreDisable)) {
-    const names = [...enabledShields, ...(hasExtraPlayStoreDisable ? ['extra_patches: Disable Play Store updates'] : [])];
+  if (isCloned && (enabledShields.length > 0 || extraShieldNames.length > 0)) {
+    const names = [...enabledShields, ...extraShieldNames.map((n) => `extra_patches: ${n}`)];
     warnings.push({
       kind: 'info',
       message: `This build is cloned (source_package is set), so the Play Store won't overwrite it — ${names.join(', ')} is unnecessary.`,
@@ -230,15 +231,16 @@ export function analyzeAppPatches({ appConfig = null, patchToggles = {}, meta = 
   }
 
   // 4. Duplicate Play Store update blockers (built-in + extra_patches)
-  if (hasExtraPlayStoreDisable && enabledShields.length > 0) {
+  if (extraShieldNames.length > 0 && enabledShields.length > 0) {
     warnings.push({
       kind: 'error',
-      message: `Duplicate Play Store update blocker: ${enabledShields.join(', ')} is already enabled in patches.json alongside extra_patches "Disable Play Store updates". Remove one to avoid conflicts.`,
+      message: `Duplicate Play Store update blocker: ${enabledShields.join(', ')} is already enabled in patches.json alongside extra_patches "${extraShieldNames.join(', ')}". Remove one to avoid conflicts.`,
     });
-  } else if (enabledShields.length > 1) {
+  } else if (enabledShields.length + extraShieldNames.length > 1) {
+    const allShields = [...enabledShields, ...extraShieldNames.map((n) => `extra_patches: ${n}`)];
     warnings.push({
       kind: 'info',
-      message: `Multiple Play Store update blockers enabled (${enabledShields.join(', ')}). Keep only one.`,
+      message: `Multiple Play Store update blockers enabled (${allShields.join(', ')}). Keep only one.`,
     });
   }
 
