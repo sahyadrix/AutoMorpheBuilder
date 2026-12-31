@@ -368,13 +368,24 @@ function parseApkmirrorSearchPath(html, packageId, opts = {}) {
       || linkText.includes(nameLower)
       || cardText.includes(nameLower)
     );
-    candidates.push({ candidate, isExactPkg, isNameMatch });
+    const tokens = String(opts.query || '')
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 3 && !['android', 'app', 'apps', 'com', 'org', 'net', 'the', 'and', 'for', 'free', 'apk'].includes(t));
+    const tokenHits = tokens.filter((t) => slug.includes(t) || linkText.includes(t)).length;
+    candidates.push({ candidate, isExactPkg, isNameMatch, tokenHits });
   });
 
   const exact = candidates.find((c) => c.isExactPkg);
   if (exact) return exact.candidate;
   const byName = candidates.find((c) => c.isNameMatch);
   if (byName) return byName.candidate;
+  if (opts.query) {
+    const matching = candidates
+      .filter((c) => c.tokenHits > 0)
+      .sort((a, b) => b.tokenHits - a.tokenHits);
+    return matching[0]?.candidate || null;
+  }
   return candidates[0]?.candidate || null;
 }
 
@@ -451,6 +462,7 @@ async function discoverApkmirrorPath(packageId, appName = getAppName(packageId),
 
     const found = parseApkmirrorSearchPath(html, packageId, {
       appName,
+      query,
       excludePath: opts.excludePath,
       cheerioImpl: opts.cheerioImpl,
     });

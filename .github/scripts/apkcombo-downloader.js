@@ -221,19 +221,40 @@ async function fetchHtml(url) {
 // 3. Dynamic App Discovery (No config.json URL Required)
 // ---------------------------------------------------------------------------
 
+/** Common filler words ignored when scoring APKCombo search result slugs. */
+const GENERIC_QUERY_TOKENS = new Set([
+  'android', 'app', 'apps', 'com', 'org', 'net', 'the', 'and', 'for', 'free', 'apk',
+]);
+
+/**
+ * Extract significant lowercase alphanumeric tokens from a query string.
+ *
+ * @param {string|null|undefined} query
+ * @returns {string[]}
+ */
+function queryTokens(query) {
+  return String(query || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 3 && !GENERIC_QUERY_TOKENS.has(t));
+}
+
 /**
  * Extract the best APKCombo app base URL (`https://apkcombo.com/<slug>/<pkg>`)
- * from an APKCombo search results HTML page, ignoring generic store/nav links.
+ * from an APKCombo search results HTML page, ignoring generic store/nav links
+ * and unrelated trending banners when `opts.query` is provided.
  *
  * @param {string} html
  * @param {string} packageId
  * @param {object} [opts={}]
  * @param {string|null} [opts.excludeUrl=null] App base URL to ignore (e.g. after 404).
+ * @param {string|null} [opts.query=null] Active search query used to score non-exact matches.
  * @returns {string|null}
  */
 function parseSearchBaseUrl(html, packageId, opts = {}) {
   const $ = htmlParser.load(html);
   const pkgLower = String(packageId || '').toLowerCase();
+  const tokens = queryTokens(opts.query);
   const excluded = opts.excludeUrl
     ? String(opts.excludeUrl).trim().replace(/\/+$/, '').toLowerCase()
     : '';
@@ -263,15 +284,26 @@ function parseSearchBaseUrl(html, packageId, opts = {}) {
 
     const row = $(el).closest('.l_item, .item, .card, li');
     const cardText = (row.length ? row : $(el).parent()).text().toLowerCase();
+    const linkText = $(el).text().toLowerCase();
     const isExactPkg = Boolean(pkgLower) && (
       pkg.toLowerCase() === pkgLower
       || cardText.includes(pkgLower)
     );
-    candidates.push({ baseUrl, isExactPkg });
+    const tokenHits = tokens.filter((t) => slug.includes(t) || linkText.includes(t)).length;
+    candidates.push({ baseUrl, isExactPkg, tokenHits });
   });
 
   const exact = candidates.find((c) => c.isExactPkg);
-  return exact ? exact.baseUrl : (candidates[0]?.baseUrl || null);
+  if (exact) return exact.baseUrl;
+
+  if (tokens.length > 0) {
+    const matching = candidates
+      .filter((c) => c.tokenHits > 0)
+      .sort((a, b) => b.tokenHits - a.tokenHits);
+    return matching[0]?.baseUrl || null;
+  }
+
+  return candidates[0]?.baseUrl || null;
 }
 
 /**
@@ -295,7 +327,7 @@ async function discoverApkcomboUrl(packageId, appName = getAppName(packageId), o
     console.error(`[apkcombo] Discovering app URL via search: ${searchUrl}`);
     try {
       const html = await fetchHtml(searchUrl);
-      const found = parseSearchBaseUrl(html, packageId, opts);
+      const found = parseSearchBaseUrl(html, packageId, { ...opts, query });
       if (found) {
         console.error(`[apkcombo] Discovered base URL for ${packageId}: ${found}`);
         return found;
