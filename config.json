@@ -62,6 +62,7 @@
       "repo": "vortexnode/SBrowserX",
       "branch": "main",
       "apkmirror_path": "samsung-electronics-co-ltd/samsung-internet-for-android",
+      "uptodown_url": "https://internet.en.uptodown.com/android",
       "display_name": "SBrowserX"
     },
     "com.tradingview.tradingviewapp": {
@@ -201,6 +202,7 @@
       "repo": "JZ6/Flexboard",
       "branch": "main",
       "apkmirror_path": "google-inc/gboard",
+      "uptodown_url": "https://gboard-go.en.uptodown.com/android",
       "display_name": "Gboard"
     },
     "com.truecaller": {
