@@ -163,12 +163,37 @@ const TIMEOUTS = {
   apkeepResolve:       30_000,   // apkeep source resolution (tightened for 180s pre-download).
   apkeepDownload:      90_000,   // apkeep APK download.
   sourceResolve:       30_000,   // per-source timeout for parallelResolveSources.
+  sourceAttempt:       60_000,   // hard cap per sequential source attempt (prevents one source starving the rest).
   commandDefault:     120_000,   // runCommand fallback when no override given.
   playwrightDownload:  60_000,   // page.waitForEvent('download') ceiling.
   apkpureVariants:     60_000,   // all of APKPure's other variants of one version, together.
-  totalDownload:      180_000,   // download(): best effort ceiling (caller kills at 600 s).
+  totalDownload:      240_000,   // download(): best effort ceiling (4 sources x 60s max; caller kills at 600s).
   minStepRemaining:    30_000,   // do not start a new step with less than this left.
 };
+
+/**
+ * Race a single source attempt against a hard deadline so a stalled or
+ * rate-limited source aborts cleanly and hands off to the next source.
+ *
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {number} timeoutMs
+ * @param {string} label
+ * @returns {Promise<T>}
+ */
+function withSourceTimeout(promise, timeoutMs, label) {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return promise;
+  // Prevent unhandled rejection if the losing promise rejects after timeout.
+  promise.catch(() => {});
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s`));
+    }, timeoutMs);
+    if (typeof timer.unref === 'function') timer.unref();
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 
 const ZIP_TAIL_BYTES = 65558;
 
@@ -1791,7 +1816,12 @@ async function download(packageId, version, outputDir, opts = {}) {
     if (!wasRejected(resolved.url)) {
       let result = null;
       try {
-        result = await downloadWithUrl(resolved.url, outputDir, packageId, version, opts);
+        const dlBudget = Math.max(10_000, Math.min(TIMEOUTS.sourceAttempt, remainingMs()));
+        result = await withSourceTimeout(
+          downloadWithUrl(resolved.url, outputDir, packageId, version, opts),
+          dlBudget,
+          resolved.source,
+        );
       } catch (e) {
         if (e.code !== ABI_MISMATCH || resolved.source !== 'apkeep') throw e;
         console.error(`[download] ${e.message}`);
@@ -1837,10 +1867,16 @@ async function download(packageId, version, outputDir, opts = {}) {
       continue;
     }
 
+    const attemptBudget = () => Math.max(10_000, Math.min(TIMEOUTS.sourceAttempt, remainingMs()));
+
     if (sourceKey === 'apkmirror') {
       if (hasApkmirrorApiCreds()) {
         try {
-          const result = await downloadWithApkmirrorApi(packageId, version, outputDir);
+          const result = await withSourceTimeout(
+            downloadWithApkmirrorApi(packageId, version, outputDir),
+            attemptBudget(),
+            'apkmirror-api',
+          );
           if (acceptMinSdk(result, 'apkmirror-api')) {
             remember(result.url, 'apkmirror-api');
             return result;
@@ -1855,7 +1891,11 @@ async function download(packageId, version, outputDir, opts = {}) {
       checkBudget();
       console.error('[apkmirror] Starting APKMirror Playwright fallback...');
       try {
-        const result = await downloadWithApkmirror(packageId, version, outputDir);
+        const result = await withSourceTimeout(
+          downloadWithApkmirror(packageId, version, outputDir),
+          attemptBudget(),
+          'apkmirror',
+        );
         if (acceptMinSdk(result, 'apkmirror')) {
           remember(result.url, 'apkmirror');
           return result;
@@ -1871,7 +1911,11 @@ async function download(packageId, version, outputDir, opts = {}) {
       }
       console.error(`[apkeep] Attempting download for ${packageId} v${version}`);
       try {
-        const result = await downloadWithApkeep(packageId, version, outputDir);
+        const result = await withSourceTimeout(
+          downloadWithApkeep(packageId, version, outputDir),
+          attemptBudget(),
+          'apkeep',
+        );
         const url = result.url || `apkeep:${packageId}@${version}`;
         if (acceptMinSdk(result, 'apkeep')) {
           remember(url, 'apkeep');
@@ -1884,11 +1928,18 @@ async function download(packageId, version, outputDir, opts = {}) {
     } else if (sourceKey === 'uptodown') {
       console.error(`[uptodown] Attempting fallback download for ${packageId} v${version}`);
       try {
-        const { url: uptodownUrl } = await resolveUptodownUrl(packageId, version);
-        const result = await downloadWithUrl(uptodownUrl, outputDir, packageId, version, opts);
-        if (acceptMinSdk(result, 'uptodown', { url: uptodownUrl })) {
-          remember(uptodownUrl, 'uptodown');
-          return { ...result, source: 'uptodown', url: uptodownUrl };
+        const result = await withSourceTimeout(
+          (async () => {
+            const { url: uptodownUrl } = await resolveUptodownUrl(packageId, version);
+            const dl = await downloadWithUrl(uptodownUrl, outputDir, packageId, version, opts);
+            return { uptodownUrl, dl };
+          })(),
+          attemptBudget(),
+          'uptodown',
+        );
+        if (acceptMinSdk(result.dl, 'uptodown', { url: result.uptodownUrl })) {
+          remember(result.uptodownUrl, 'uptodown');
+          return { ...result.dl, source: 'uptodown', url: result.uptodownUrl };
         }
       } catch (e) {
         console.error(`[uptodown] Failed: ${e.message}`);
@@ -1897,11 +1948,18 @@ async function download(packageId, version, outputDir, opts = {}) {
     } else if (sourceKey === 'apkcombo') {
       console.error(`[apkcombo] Attempting fallback download for ${packageId} v${version}`);
       try {
-        const { url: apkcomboUrl } = await resolveApkcomboUrl(packageId, version);
-        const result = await downloadWithUrl(apkcomboUrl, outputDir, packageId, version, opts);
-        if (acceptMinSdk(result, 'apkcombo', { url: apkcomboUrl })) {
-          remember(apkcomboUrl, 'apkcombo');
-          return { ...result, source: 'apkcombo', url: apkcomboUrl };
+        const result = await withSourceTimeout(
+          (async () => {
+            const { url: apkcomboUrl } = await resolveApkcomboUrl(packageId, version);
+            const dl = await downloadWithUrl(apkcomboUrl, outputDir, packageId, version, opts);
+            return { apkcomboUrl, dl };
+          })(),
+          attemptBudget(),
+          'apkcombo',
+        );
+        if (acceptMinSdk(result.dl, 'apkcombo', { url: result.apkcomboUrl })) {
+          remember(result.apkcomboUrl, 'apkcombo');
+          return { ...result.dl, source: 'apkcombo', url: result.apkcomboUrl };
         }
       } catch (e) {
         console.error(`[apkcombo] Failed: ${e.message}`);
@@ -1982,6 +2040,8 @@ module.exports = {
   isSourceShardingEnabled,
   getShardedOrder,
   parseSkipSources,
+  withSourceTimeout,
+  TIMEOUTS,
   SOURCE_PRIORITY,
   DEFAULT_SHARD_ORDER,
 };
