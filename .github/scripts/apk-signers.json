@@ -7,6 +7,13 @@
     ],
     "subject": "CN=Proton Technologies AG, OU=Proton Technologies AG, O=Proton Technologies AG, L=Geneva, ST=Geneva, C=CH"
   },
+  "com.adobe.lrmobile": {
+    "seen": "12.0.11",
+    "sha256": [
+      "a51dccb1a7a0da2c24f51c334da578c71e1fc51282983d1dc78a793876e64e7f"
+    ],
+    "subject": "CN=Adobe Systems Incorporated, OU=Adobe Touch Tools, O=Adobe Systems Incorporated, L=San Jose, ST=California, C=US"
+  },
   "com.facebook.katana": {
     "seen": "591.1.0.61.56",
     "sha256": [
