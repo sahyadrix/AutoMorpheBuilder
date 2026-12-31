@@ -113,38 +113,74 @@ async function fetchHtml(url) {
 // 3. Dynamic App Discovery (No config.json URL Required)
 // ---------------------------------------------------------------------------
 
+/** Common filler words ignored when scoring Uptodown search result slugs. */
+const GENERIC_QUERY_TOKENS = new Set([
+  'android', 'app', 'apps', 'com', 'org', 'net', 'the', 'and', 'for', 'free', 'apk',
+]);
+
+/**
+ * Extract significant lowercase alphanumeric tokens from a query string.
+ *
+ * @param {string|null|undefined} query
+ * @returns {string[]}
+ */
+function queryTokens(query) {
+  return String(query || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 3 && !GENERIC_QUERY_TOKENS.has(t));
+}
+
 /**
  * Extract the best Uptodown app base URL (`https://<slug>.en.uptodown.com/android`)
- * from an Uptodown search results HTML page, ignoring Uptodown's own store links.
+ * from an Uptodown search results HTML page, ignoring Uptodown's own store links
+ * and unrelated trending banners (e.g. `capcut.en.uptodown.com`).
+ *
+ * When `query` is provided, non-exact candidates must match at least one
+ * significant query token in the subdomain slug or link text.
  *
  * @param {string} html
  * @param {string} packageId
+ * @param {string|null} [query=null]
  * @returns {string|null}
  */
-function parseSearchBaseUrl(html, packageId) {
+function parseSearchBaseUrl(html, packageId, query = null) {
   const $ = htmlParser.load(html);
   const pkgLower = String(packageId || '').toLowerCase();
+  const tokens = queryTokens(query);
   const candidates = [];
 
   $('a[href*=".en.uptodown.com/android"]').each((_, el) => {
     const href = $(el).attr('href');
     if (!href) return;
-    const match = href.match(/^(https:\/\/([a-z0-9-]+\.en\.uptodown\.com)\/android)(?:\/|$)/i);
+    const match = href.match(/^(https:\/\/([a-z0-9-]+)\.en\.uptodown\.com\/android)(?:\/|$)/i);
     if (!match) return;
 
     const baseUrl = match[1];
-    const host = match[2].toLowerCase();
+    const slug = match[2].toLowerCase();
+    const host = `${slug}.en.uptodown.com`;
 
     // Skip Uptodown's own store/header links that appear on every search page.
     if (IGNORED_UPTODOWN_HOSTS.has(host)) return;
 
+    const linkText = $(el).text().toLowerCase();
     const cardText = $(el).closest('.item, .card, li, div').text().toLowerCase();
-    const isExactPkg = pkgLower && (href.toLowerCase().includes(pkgLower) || cardText.includes(pkgLower));
-    candidates.push({ baseUrl, isExactPkg });
+    const isExactPkg = Boolean(pkgLower && (href.toLowerCase().includes(pkgLower) || cardText.includes(pkgLower)));
+    const tokenHits = tokens.filter((t) => slug.includes(t) || linkText.includes(t)).length;
+    candidates.push({ baseUrl, isExactPkg, tokenHits });
   });
 
   const exact = candidates.find((c) => c.isExactPkg);
-  return exact ? exact.baseUrl : (candidates[0]?.baseUrl || null);
+  if (exact) return exact.baseUrl;
+
+  if (tokens.length > 0) {
+    const matching = candidates
+      .filter((c) => c.tokenHits > 0)
+      .sort((a, b) => b.tokenHits - a.tokenHits);
+    return matching[0]?.baseUrl || null;
+  }
+
+  return candidates[0]?.baseUrl || null;
 }
 
 /**
@@ -166,7 +202,7 @@ async function discoverUptodownUrl(packageId, appName = getAppName(packageId)) {
     console.error(`[uptodown] Discovering app URL via search: ${searchUrl}`);
     try {
       const html = await fetchHtml(searchUrl);
-      const found = parseSearchBaseUrl(html, packageId);
+      const found = parseSearchBaseUrl(html, packageId, query);
       if (found) {
         console.error(`[uptodown] Discovered base URL for ${packageId}: ${found}`);
         return found;

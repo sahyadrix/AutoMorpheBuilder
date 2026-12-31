@@ -157,6 +157,25 @@ describe('uptodown-downloader', () => {
     expect(parseSearchBaseUrl('<html><body>No results</body></html>', TEST_PACKAGE_ID)).toBeNull();
   });
 
+  test('parseSearchBaseUrl skips unrelated trending apps when query is provided', () => {
+    const searchHtml = `
+      <nav>
+        <a href="https://capcut.en.uptodown.com/android">CapCut</a>
+      </nav>
+      <div class="item">
+        <a href="https://image-and-video-date-fixer.en.uptodown.com/android">Image &amp; Video Date Fixer</a>
+      </div>
+    `;
+    expect(
+      parseSearchBaseUrl(searchHtml, 'eu.duong.imagedatefixer', 'image-date-fixer'),
+    ).toBe('https://image-and-video-date-fixer.en.uptodown.com/android');
+
+    const onlyTrending = '<nav><a href="https://capcut.en.uptodown.com/android">CapCut</a></nav>';
+    expect(
+      parseSearchBaseUrl(onlyTrending, 'eu.duong.imagedatefixer', 'image-date-fixer'),
+    ).toBeNull();
+  });
+
   test('discoverUptodownUrl searches by packageId and falls back to app name', async () => {
     global.fetch
       .mockResolvedValueOnce(mockResponse('<html>No results</html>'))
