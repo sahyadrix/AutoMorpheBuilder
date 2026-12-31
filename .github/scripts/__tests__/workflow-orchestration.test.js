@@ -32,7 +32,10 @@ test('main metadata updates and release publishing share a non-cancelling write 
 test('build avoids recompressing APKs and skips redundant npm audit requests', () => {
   const build = workflow('morphe-build.yml');
   const upload = build.jobs['check-versions'].steps.find(step => step.name === 'Upload pre-downloaded APKs (per app)');
-  expect(upload.run).toContain('upload-pre-downloaded-apks.js');
+  expect(upload.uses).toBe('./.github/actions/upload-pre-downloaded-apks');
+  const action = yaml.load(fs.readFileSync(path.join(__dirname, '../../actions/upload-pre-downloaded-apks/action.yml'), 'utf8'));
+  expect(action.runs.using).toBe('node24');
+  expect(action.runs.main).toContain('upload-pre-downloaded-apks.js');
   const uploader = fs.readFileSync(path.join(__dirname, '../pipeline/upload-pre-downloaded-apks.js'), 'utf8');
   expect(uploader).toContain('compressionLevel: 0');
   for (const job of Object.values(build.jobs)) {
