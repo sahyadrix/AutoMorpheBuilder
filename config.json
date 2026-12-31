@@ -49,10 +49,6 @@
         "MicroG support": {
           "package-name": "app.morphe.android.apps.photos",
           "gms-provider": "app.morphe"
-        },
-        "Custom branding": {
-          "app-name": "Photos",
-          "change-icon": false
         }
       }
     },

@@ -84,27 +84,42 @@ function listDownloadedApps() {
     .sort();
 }
 
+/**
+ * Append a key=value entry to GITHUB_OUTPUT when running in GitHub Actions.
+ *
+ * @param {string} name
+ * @param {string} value
+ */
+function writeGithubOutput(name, value) {
+  const outputPath = process.env.GITHUB_OUTPUT;
+  if (!outputPath) return;
+  fs.appendFileSync(outputPath, `${name}=${value}\n`, 'utf8');
+}
+
 // ---------------------------------------------------------------------------
 // Main Entrypoint
 // ---------------------------------------------------------------------------
 
 async function main() {
+  const uploadedApps = [];
+
   let DefaultArtifactClient;
   try {
     ({ DefaultArtifactClient } = require('@actions/artifact'));
   } catch {
     console.log('::warning::@actions/artifact is not installed; skipping per-app pre-download artifact uploads.');
+    writeGithubOutput('uploaded-apps', JSON.stringify(uploadedApps));
     return;
   }
 
   const apps = listDownloadedApps();
   if (apps.length === 0) {
     console.log('No pre-downloaded apps found; nothing to upload.');
+    writeGithubOutput('uploaded-apps', JSON.stringify(uploadedApps));
     return;
   }
 
   const client = new DefaultArtifactClient();
-  let uploadedCount = 0;
 
   for (const pkg of apps) {
     const appDir = path.join(APK_DIR, pkg);
@@ -123,22 +138,24 @@ async function main() {
       });
       const sizeMb = typeof size === 'number' ? (size / 1048576).toFixed(1) : '?';
       console.log(`  ✓ Uploaded ${artifactName} (${sizeMb} MB, id=${id})`);
-      uploadedCount += 1;
+      uploadedApps.push(pkg);
     } catch (err) {
       const msg = err && err.message ? err.message : String(err);
       console.log(`  ::warning::Failed to upload ${artifactName}: ${msg}`);
     }
   }
 
-  console.log(`Per-app pre-download upload complete (${uploadedCount}/${apps.length} uploaded).`);
+  writeGithubOutput('uploaded-apps', JSON.stringify(uploadedApps));
+  console.log(`Per-app pre-download upload complete (${uploadedApps.length}/${apps.length} uploaded).`);
 }
 
 if (require.main === module) {
   main().catch((err) => {
     console.error(`::warning::Per-app artifact upload failed: ${err && err.message ? err.message : err}`);
+    writeGithubOutput('uploaded-apps', '[]');
     // Do not fail check-versions — matrix jobs can still fall back to downloading/caching.
     process.exit(0);
   });
 }
 
-module.exports = { collectApkFiles, listDownloadedApps, main };
+module.exports = { collectApkFiles, listDownloadedApps, writeGithubOutput, main };

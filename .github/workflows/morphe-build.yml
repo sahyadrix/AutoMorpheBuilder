@@ -67,6 +67,7 @@ jobs:
       cli-repo: ${{ steps.check.outputs.cli-repo }}
       skip-list: ${{ steps.filter.outputs.skip-list }}
       pre-download-hints: ${{ steps.download-apks.outputs.pre-download-hints || '{}' }}
+      pre-downloaded-apps: ${{ steps.upload-predownload.outputs.uploaded-apps || '[]' }}
     env:
       GH_TOKEN: ${{ github.token }}
 
@@ -265,9 +266,11 @@ jobs:
           PRE_DOWNLOAD_CONCURRENCY: '8'
         run: bash .github/scripts/pipeline/pre_download_apks.sh
 
-      # Uploads one artifact per app (`pre-downloaded-<pkg>`) so each parallel build
-      # runner pulls only its own APK instead of the full ~1.5-2 GB combined zip.
+      # Runs as a local JavaScript action so GitHub Actions injects ACTIONS_RUNTIME_TOKEN
+      # for @actions/artifact. Uploads one artifact per app (`pre-downloaded-<pkg>`) so each
+      # parallel build runner pulls only its own APK instead of a ~1.5-2 GB combined zip.
       - name: Upload pre-downloaded APKs (per app)
+        id: upload-predownload
         if: >-
           steps.filter.outputs.should-build == 'true' &&
           vars.PRE_DOWNLOAD != 'off' &&
@@ -276,7 +279,7 @@ jobs:
           TOOLS_DIR: tools
           RESULTS_DIR: ${{ runner.temp }}/download_results
           RETENTION_DAYS: '1'
-        run: node .github/scripts/pipeline/upload-pre-downloaded-apks.js
+        uses: ./.github/actions/upload-pre-downloaded-apks
 
   # ---------------------------------------------------------------------------
   # Job 2: report-compat-failures
@@ -365,12 +368,13 @@ jobs:
           path: /usr/local/bin
         continue-on-error: true
 
-      # Match the 3-app auto-hybrid gate in check-versions so 1-2 app runs skip
-      # downloading an artifact that was never uploaded. Pulls only this app's APK.
+      # Only download when check-versions actually uploaded an artifact for this app,
+      # avoiding noisy "Artifact not found" errors on Wave 2+ or timed-out apps.
       - name: Restore pre-downloaded APKs from check-versions
         if: >-
           vars.PRE_DOWNLOAD != 'off' &&
-          fromJSON(needs.check-versions.outputs.matrix-include)[2] != null
+          needs.check-versions.outputs.pre-downloaded-apps != '' &&
+          contains(fromJSON(needs.check-versions.outputs.pre-downloaded-apps), matrix.appId)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: pre-downloaded-${{ matrix.appId }}

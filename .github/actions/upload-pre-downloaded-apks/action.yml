@@ -1,0 +1,11 @@
+name: Upload pre-downloaded APKs
+description: >-
+  Uploads each pre-downloaded app APK as its own artifact (`pre-downloaded-<pkg>`)
+  so parallel build runners pull only their own APK. Runs as a JavaScript action so
+  GitHub Actions injects ACTIONS_RUNTIME_TOKEN for @actions/artifact.
+outputs:
+  uploaded-apps:
+    description: JSON array of package IDs whose pre-downloaded APK artifact was uploaded successfully.
+runs:
+  using: node24
+  main: ../../scripts/pipeline/upload-pre-downloaded-apks.js
