@@ -18,8 +18,14 @@ const structured = { patches: [
 ] };
 const run = (options, choices = {}, opts = {}) => {
   const warnings = [];
-  const args = enableArgs(structured, app, choices, { options, warn: (m) => warnings.push(m), ...opts });
-  return { args, warnings };
+  const infos = [];
+  const args = enableArgs(structured, app, choices, {
+    options,
+    warn: (m) => warnings.push(m),
+    info: (m) => infos.push(m),
+    ...opts,
+  });
+  return { args, warnings, infos };
 };
 
 describe('patch_options flags', () => {
@@ -56,9 +62,10 @@ describe('patch_options flags', () => {
   });
 
   test('an explicitly disabled patch stays disabled', () => {
-    const { args, warnings } = run({ Rename: { appName: 'Maps' } }, { Rename: false });
+    const { args, warnings, infos } = run({ Rename: { appName: 'Maps' } }, { Rename: false });
     expect(args).toEqual([]);
-    expect(warnings.join()).toMatch(/"Rename" ignored: it is disabled in patches.json/);
+    expect(warnings).toEqual([]);
+    expect(infos.join()).toMatch(/"Rename" ignored: it is disabled in patches.json/);
   });
 
   test("a patch missing from this release, or for another app, is skipped with a warning", () => {
@@ -87,9 +94,10 @@ describe('patch_options flags', () => {
   });
 
   test('a same-named patch set false disables this one too, so its settings are skipped', () => {
-    const { args, warnings } = run({ Shared: { k: 'v' } }, { shared: false });
+    const { args, warnings, infos } = run({ Shared: { k: 'v' } }, { shared: false });
     expect(args).toEqual([]);
-    expect(warnings.join()).toMatch(/"Shared" ignored: it is disabled/);
+    expect(warnings).toEqual([]);
+    expect(infos.join()).toMatch(/"Shared" ignored: it is disabled/);
   });
 
   test('generated metadata takes settings the same way', () => {

@@ -728,7 +728,7 @@ function optionArg(key, value) {
  * case-insensitively across patches, adding `-e` when it would newly enable a
  * same-named default-off patch throws an error.
  */
-function optionEnableArgs(list, appId, choices, base, options, warn) {
+function optionEnableArgs(list, appId, choices, base, options, warn, info = () => {}) {
   const patches = Array.isArray(list) ? list : (list.patches || []);
   const applies = (p) => {
     const names = structuredPackages(p);
@@ -747,7 +747,10 @@ function optionEnableArgs(list, appId, choices, base, options, warn) {
     const same = patches.filter((p) => typeof p.name === 'string' && lower(p.name) === lower(name) && applies(p));
     const exact = same.filter((p) => p.name === name);
 
-    if (disabledLower.has(lower(name))) { ignored('it is disabled in patches.json'); continue; }
+    if (disabledLower.has(lower(name))) {
+      info(`Patch settings for "${name}" ignored: it is disabled in patches.json`);
+      continue;
+    }
     if (!exact.length) {
       ignored(same.length ? `this release spells it "${same[0].name}"` : `no patch of that name for ${appId} in this release`);
       continue;
@@ -779,9 +782,9 @@ function optionEnableArgs(list, appId, choices, base, options, warn) {
 }
 
 /** Build the full `-e` / `-O` CLI argument array for one app's patch choices and options. */
-function enableArgs(list, appId, choices, { honorOptIns = false, options = {}, warn = () => {} } = {}) {
+function enableArgs(list, appId, choices, { honorOptIns = false, options = {}, warn = () => {}, info = () => {} } = {}) {
   const base = baseEnableArgs(list, appId, choices, honorOptIns);
-  return Object.keys(options).length ? optionEnableArgs(list, appId, choices, base, options, warn) : base;
+  return Object.keys(options).length ? optionEnableArgs(list, appId, choices, base, options, warn, info) : base;
 }
 
 /* ------------------------------------------------------------------ */

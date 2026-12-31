@@ -60,6 +60,7 @@ async function main() {
       honorOptIns: config.honor_patch_opt_ins === true,
       options: config.patch_repos?.[appId]?.patch_options || {},
       warn: (message) => console.error(`::warning::${message}`),
+      info: (message) => console.error(message),
     })));
     return;
   }
