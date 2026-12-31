@@ -165,6 +165,7 @@
       "repo": "hxreborn/morphe-patches",
       "branch": "main",
       "apkmirror_path": "frank-monza/kwgt-kustom-widget-maker",
+      "uptodown_url": "https://kustom-widget.en.uptodown.com/android",
       "display_name": "KWGT",
       "patch_options": {
         "GmsCore support": {
