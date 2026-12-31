@@ -782,15 +782,23 @@
       "Bypass screenshot restrictions": false,
       "MicroG integration": true,
       "Unlock Premium": true
-    },
+    }
+  },
+  "mich111discord/mightymichs-patches": {
     "com.adobe.lrmobile": {
-      "Bypass screenshot restrictions": false,
-      "Hide Premium promotions": true,
-      "Hide Premium promotions (Samsung Store 12.1.03)": false,
-      "MicroG integration": true,
-      "Show Internal Options menu (Samsung Store 12.1.03)": false,
-      "Unlock premium": true,
-      "Unlock premium (Samsung Store 12.1.03)": false
+      "Bypass Play installer / integrity check": true,
+      "Bypass force update (Lightroom)": true,
+      "Bypass in-app purchase": false,
+      "Change app name": false,
+      "Change package name": false,
+      "Change version code": false,
+      "Disable PairIP license check": false,
+      "Disable ads (basic)": false,
+      "Disable all telemetry": false,
+      "Remove Flag Secure": false,
+      "Remove INTERNET permission": false,
+      "Spoof device & network": false,
+      "Unlock Lightroom Premium": true
     }
   },
   "rimixyz/morphe-patches": {
