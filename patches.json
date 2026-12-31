@@ -396,6 +396,7 @@
       "Material 3 switches": true,
       "Override certificate pinning": false,
       "Pause VPN": true,
+      "Reconnect when stuck": true,
       "Remove server change delay": true,
       "Show free server locations": true,
       "Split tunneling rules": true,
@@ -419,44 +420,27 @@
       "Unlock premium": true
     }
   },
-  "k4z3x0r/kazexor-patches": {
-    "com.google.android.apps.photos.x0r": {
-      "120Hz gallery refresh & keep viewer awake": true,
-      "AMOLED pure black dark theme": true,
-      "Biometric & PBKDF2 PIN app lock": true,
-      "Clean share, EXIF scrub, link sanitizer & profiles": true,
-      "Custom app name & launcher icons": false,
-      "Customize bottom nav, floating dock & Story fonts": true,
-      "DCIM Camera roll & per-folder backup control": true,
-      "Fix wallpaper & permission crashes": true,
-      "GmsCore / MicroG-RE support": true,
-      "Hide AI & Gemini tools": true,
-      "Hide Google One, storage & print store promos": true,
-      "Hide Memories nags & top stories carousel": true,
-      "Immich and WebDAV Configuration Preview": true,
-      "Install beside stock Photos (Clone)": true,
-      "Lift 200 MiB media cap to 10 GiB (4K)": true,
-      "Live EXIF & camera info viewer HUD": true,
-      "Local face clustering & private album filters": true,
-      "Local, SD card & USB OTG media scanner": true,
-      "MX-style edge brightness & volume viewer gestures": true,
-      "Photos Aurora Settings Hub": true,
-      "Photos Phenotype & Dynamic Flag Lab": true,
-      "Photos Play Store update shield": false,
-      "Photos zero-telemetry privacy shield": true,
-      "Pro AI video boost, stabilization & relighting": true,
-      "Proactive on-device AI & MDD prefetcher": true,
-      "RAW retention & Locked Folder readiness": true,
-      "Recents thumbnail & capture privacy shield": true,
-      "Restore Creations & Made-for-You archive": true,
-      "Safe Delete & Cloud-Sync 2-tap warning guard": true,
-      "Smart 4K upload cap, grace window & power guard": true,
-      "Spoof Pixel device profile": true,
-      "Storage hygiene, cache & screenshot auto-expiry": true,
-      "TV Cast 2-tap guard & double-back exit": true,
-      "Timeline folder filter & filename EXIF date restorer": true,
-      "Video speed, loop, autoplay & grid preview guard": true,
-      "Viewer brightness, OLED night dimmer & Ultra HDR SDR": true
+  "likhsout/google-photonest": {
+    "app.morphe.android.apps.photos": {
+      "AMOLED dark theme": true,
+      "Auto-download AI models": false,
+      "Backup Health & Pipeline Ledger": false,
+      "Custom branding": false,
+      "DCIM & backup folder control": true,
+      "External storage & USB media scanner": true,
+      "Floating tab bar": true,
+      "Full-Speed Background Network": false,
+      "Google Photos toolkit": true,
+      "Library Power": false,
+      "MicroG support": true,
+      "Morphe settings": true,
+      "Phenotype flag manager": true,
+      "Remove telemetry & analytics": true,
+      "Restore Made for You & creation downloads": true,
+      "Share privacy & EXIF scrubber": true,
+      "Spoof features": true,
+      "Story fonts & Memory carousel": true,
+      "Timeline folder filter": true
     }
   },
   "vortexnode/SBrowserX": {
@@ -1103,6 +1087,13 @@
       "Tap call history to call": true,
       "Turn off Ad Campaign Analytics": true,
       "Use SMS for verification codes": true
+    }
+  },
+  "michalzembron/michal-morphe-patches": {
+    "com.google.android.apps.magazines.morphe": {
+      "Disable device account notification sync": true,
+      "Enable CustomTabs": true,
+      "GmsCore support": true
     }
   }
 }
