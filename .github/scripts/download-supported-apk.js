@@ -30,7 +30,7 @@ const {
 const { validateApkBoundary, validateArchiveSafe } = require('../../src/apk/validate-boundary');
 const { validateDownloadedApkAbi } = require('./apk-abi-validator');
 const { checkSigner, UnsignedApkError } = require('../../src/download/signer');
-const { apkeditorMergeArgs } = require('../../src/download/merge-args');
+const { apkeditorMergeArgs, parseKeepLocales, findUnusedLocaleSplits } = require('../../src/download/merge-args');
 const minSdkLib = require('../../src/download/min-sdk');
 
 const APP_ID = process.env.APP_ID;
@@ -171,24 +171,73 @@ function readApkVersion(apkPath) {
  * APK's metadata, and morphe-desktop's signer replaces the v1
  * signature files, so keeping it ships nothing stale.
  */
+/**
+ * Copy a split bundle to RUNNER_TEMP and remove unused locale config splits
+ * before APKEditor merges them, shrinking uncompressed `resources.arsc` on
+ * multi-language bundles without touching the cached signed original.
+ *
+ * Controlled by `KEEP_LOCALES` env var (default: `en`; comma-separated e.g.
+ * `en,hi`; set `all` or `*` to keep every language).
+ *
+ * @param {string} splitPkg
+ * @returns {{ inputPkg: string, cleanup: () => void }}
+ */
+function preparePrunedBundle(splitPkg) {
+  const noop = { inputPkg: splitPkg, cleanup: () => {} };
+  const keepLocales = parseKeepLocales(process.env.KEEP_LOCALES);
+  if (!keepLocales) return noop;
+
+  let entries;
+  try {
+    const probe = spawnSync('unzip', ['-Z1', splitPkg], { encoding: 'utf8' });
+    if (probe.status !== 0 || !probe.stdout) return noop;
+    entries = probe.stdout.split('\n').filter(Boolean);
+  } catch {
+    return noop;
+  }
+
+  const unused = findUnusedLocaleSplits(entries, keepLocales);
+  if (unused.length === 0) return noop;
+
+  const tempCopy = path.join(RUNNER_TEMP, `pruned_${APP_ID}_${Date.now()}${path.extname(splitPkg) || '.zip'}`);
+  const cleanup = () => { try { fs.unlinkSync(tempCopy); } catch { /* ignore */ } };
+  try {
+    fs.copyFileSync(splitPkg, tempCopy);
+    const del = spawnSync('zip', ['-q', '-d', tempCopy, ...unused], { encoding: 'utf8' });
+    if (del.status !== 0) {
+      cleanup();
+      return noop;
+    }
+    const kept = [...keepLocales].join(',');
+    console.log(`✓ Stripped ${unused.length} unused locale split(s) before APKEditor merge (kept: ${kept})`);
+    return { inputPkg: tempCopy, cleanup };
+  } catch {
+    cleanup();
+    return noop;
+  }
+}
+
 function mergeSplitPackageWithApkeditor(splitPkg, outApk) {
   if (!APKEDITOR_JAR || !fs.existsSync(APKEDITOR_JAR)) {
     console.error('APKEditor jar not available; cannot merge split package.');
     return false;
   }
   try { fs.unlinkSync(outApk); } catch { /* ignore */ }
+  const { inputPkg, cleanup } = preparePrunedBundle(splitPkg);
   const mergeLog = path.join(RUNNER_TEMP, `apkeditor_merge_${APP_ID}.log`);
-  console.error(`Merging split package with APKEditor: ${splitPkg}`);
+  console.error(`Merging split package with APKEditor: ${inputPkg}`);
   let r;
   try {
     // Same fd for both streams: opens the file once instead of twice,
     // which removes the openSync-twice TOCTOU CodeQL flagged.
     const logFd = fs.openSync(mergeLog, 'a');
-    r = spawnSync('java', apkeditorMergeArgs(APKEDITOR_JAR, splitPkg, outApk), {
+    r = spawnSync('java', apkeditorMergeArgs(APKEDITOR_JAR, inputPkg, outApk), {
       encoding: 'utf8', stdio: ['ignore', logFd, logFd],
     });
   } catch (e) {
     r = { error: e, status: null };
+  } finally {
+    cleanup();
   }
   if ((r.status === 0) && !fs.existsSync(outApk)) {
     const defaultMerged = splitPkg.replace(/\.[^.]+$/, '') + '_merged.apk';

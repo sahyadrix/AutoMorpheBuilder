@@ -1,33 +1,49 @@
 'use strict';
 
-const { apkeditorMergeArgs } = require('../merge-args');
+const {
+  apkeditorMergeArgs,
+  parseKeepLocales,
+  findUnusedLocaleSplits,
+} = require('../merge-args');
 
-describe('download/merge-args', () => {
-  test('builds the APKEditor merge argv', () => {
-    expect(apkeditorMergeArgs('tools/APKEditor.jar', 'apps/bundle.apk', 'apps/merged.apk'))
-      .toEqual([
-        '-jar', 'tools/APKEditor.jar',
-        'm',
-        '-i', 'apps/bundle.apk',
-        '-o', 'apps/merged.apk',
-      ]);
+describe('merge-args', () => {
+  test('apkeditorMergeArgs builds merge command without -clean-meta', () => {
+    expect(apkeditorMergeArgs('APKEditor.jar', 'in.xapk', 'out.apk')).toEqual([
+      '-jar', 'APKEditor.jar', 'm', '-i', 'in.xapk', '-o', 'out.apk',
+    ]);
   });
 
-  // Regression: -clean-meta deletes the bundle's META-INF, which patches
-  // that read the original APK's metadata need. SigningDataPatch
-  // (AliExpress) and BypassSignatureCheckPatch (iiec) both abort when it
-  // is missing. morphe-desktop's signer replaces the v1 signature files,
-  // so keeping the directory ships nothing stale.
-  test('does not strip META-INF from the input bundle', () => {
-    const args = apkeditorMergeArgs('j.jar', 'in.apk', 'out.apk');
-    expect(args).not.toContain('-clean-meta');
+  test('parseKeepLocales defaults to en, supports lists, and disables on all/*', () => {
+    expect([...parseKeepLocales(undefined)]).toEqual(['en']);
+    expect([...parseKeepLocales('')]).toEqual(['en']);
+    expect([...parseKeepLocales('en, hi')]).toEqual(['en', 'hi']);
+    expect([...parseKeepLocales('invalid')]).toEqual(['en']);
+    expect(parseKeepLocales('all')).toBeNull();
+    expect(parseKeepLocales('*')).toBeNull();
   });
 
-  test('passes paths as separate argv entries, never shell-quoted', () => {
-    const args = apkeditorMergeArgs('a b.jar', 'in put.apk', 'out put.apk');
-    expect(args[1]).toBe('a b.jar');
-    expect(args[4]).toBe('in put.apk');
-    expect(args[6]).toBe('out put.apk');
-    expect(args.join(' ')).not.toContain('"');
+  test('findUnusedLocaleSplits removes only non-kept language splits', () => {
+    const entries = [
+      'base.apk',
+      'split_config.en.apk',
+      'split_config.fr.apk',
+      'config.es.apk',
+      'splits/config.zh_rCN.apk',
+      'split_config.hi.apk',
+      'split_config.arm64_v8a.apk',
+      'split_config.armeabi_v7a.apk',
+      'split_config.x86_64.apk',
+      'split_config.xxxhdpi.apk',
+      'split_config.xhdpi.apk',
+      'split_config.tvdpi.apk',
+      'split_feature_ai.apk',
+    ];
+    expect(findUnusedLocaleSplits(entries, new Set(['en', 'hi']))).toEqual([
+      'split_config.fr.apk',
+      'config.es.apk',
+      'splits/config.zh_rCN.apk',
+    ]);
+    expect(findUnusedLocaleSplits(entries, null)).toEqual([]);
+    expect(findUnusedLocaleSplits(null, new Set(['en']))).toEqual([]);
   });
 });
