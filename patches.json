@@ -989,7 +989,7 @@
       "Black theme": true,
       "Blue pin": true,
       "Bypass Play Services checks": true,
-      "Change app name": true,
+      "Change app name": false,
       "Change package name": true,
       "Current locality": true,
       "Customization screen": true,
