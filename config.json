@@ -221,6 +221,20 @@
       "apkmirror_path": "google-inc/google-news",
       "uptodown_url": "https://google-play-newsstand.en.uptodown.com/android",
       "display_name": "Google News"
+    },
+    "com.soosu.notialarm": {
+      "name": "notialarm",
+      "repo": "heval99/Heval-Morphe-Patches",
+      "branch": "main",
+      "display_name": "NotiAlarm"
+    },
+    "com.brave.browser": {
+      "name": "brave",
+      "repo": "heval99/Heval-Morphe-Patches",
+      "branch": "main",
+      "apkmirror_path": "brave-software/brave-browser",
+      "uptodown_url": "https://brave-software-brave.en.uptodown.com/android",
+      "display_name": "Brave"
     }
   },
   "cli": {
