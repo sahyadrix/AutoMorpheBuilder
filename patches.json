@@ -1109,7 +1109,7 @@
       "Allow incognito screenshots": false,
       "Auto-hide toolbar with accessibility services": true,
       "Block motion sensors": false,
-      "Bookmark speed dial": false,
+      "Bookmark speed dial": true,
       "Brave Origin": true,
       "Change version code": true,
       "Choose long-press menu entries": true,
