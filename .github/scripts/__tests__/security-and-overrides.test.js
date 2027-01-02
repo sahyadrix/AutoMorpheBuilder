@@ -1,0 +1,68 @@
+'use strict';
+
+const { verifyUnpinnedSigner } = require('../pipeline/verify-unpinned-signer');
+const { isValidOverride, mergeSourceOverrides } = require('../pipeline/apply-source-overrides');
+
+describe('verify-unpinned-signer', () => {
+  const shaA = 'a'.repeat(64);
+  const shaB = 'b'.repeat(64);
+  const patchList = {
+    patches: [{
+      compatiblePackages: [{ packageName: 'com.example.app', signatures: [shaA] }],
+    }],
+  };
+
+  test('passes when upstream signature matches', () => {
+    const res = verifyUnpinnedSigner({ pkgId: 'com.example.app', sha256: shaA, patchList });
+    expect(res).toMatchObject({ ok: true, tier: 'upstream' });
+  });
+
+  test('fails when upstream signature mismatches', () => {
+    const res = verifyUnpinnedSigner({ pkgId: 'com.example.app', sha256: shaB, patchList });
+    expect(res.ok).toBe(false);
+    expect(res.tier).toBe('upstream');
+  });
+
+  test('falls back to TOFU when upstream signatures[] is absent', () => {
+    const res = verifyUnpinnedSigner({ pkgId: 'com.other.app', sha256: shaA, patchList });
+    expect(res).toMatchObject({ ok: true, tier: 'tofu' });
+  });
+});
+
+describe('apply-source-overrides', () => {
+  test('validates override formats strictly', () => {
+    expect(isValidOverride('apkmirror_path', 'google-inc/youtube')).toBe(true);
+    expect(isValidOverride('apkmirror_path', 'bad')).toBe(false);
+    expect(isValidOverride('uptodown_url', 'https://youtube.en.uptodown.com/android')).toBe(true);
+    expect(isValidOverride('apkcube_url', 'http://apkcube.com/bad')).toBe(false);
+  });
+
+  test('backfills missing overrides without overwriting existing ones', () => {
+    const cfg = {
+      auto_update_urls: true,
+      patch_repos: {
+        'com.example.app': {
+          name: 'example',
+          uptodown_url: 'https://keep-me.en.uptodown.com/android',
+        },
+      },
+    };
+    const res = mergeSourceOverrides(cfg, [{
+      'com.example.app': {
+        uptodown_url: 'https://ignore-me.en.uptodown.com/android',
+        apkcube_url: 'https://apkcube.com/com.example.app',
+        apkmirror_path: 'example-dev/example-app',
+      },
+    }]);
+    expect(res.updated).toBe(true);
+    expect(cfg.patch_repos['com.example.app'].uptodown_url).toBe('https://keep-me.en.uptodown.com/android');
+    expect(cfg.patch_repos['com.example.app'].apkcube_url).toBe('https://apkcube.com/com.example.app');
+    expect(cfg.patch_repos['com.example.app'].apkmirror_path).toBe('example-dev/example-app');
+  });
+
+  test('respects auto_update_urls: false', () => {
+    const cfg = { auto_update_urls: false, patch_repos: { 'com.example.app': {} } };
+    const res = mergeSourceOverrides(cfg, [{ 'com.example.app': { apkcube_url: 'https://apkcube.com/a' } }]);
+    expect(res).toEqual({ updated: false, applied: [] });
+  });
+});

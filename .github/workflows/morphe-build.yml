@@ -605,6 +605,10 @@ jobs:
             exit 0
           fi
 
+          # Cross-check unpinned signer against upstream patches-list.json signatures[] when available
+          PKG_ID="$PKG_ID" SHA256="$SHA256" TOOLS_DIR="$TOOLS_DIR" \
+            node .github/scripts/pipeline/verify-unpinned-signer.js
+
           mkdir -p out-signers
           jq -n \
             --arg pkg "$PKG_ID" \
@@ -897,6 +901,32 @@ jobs:
               commit -m 'chore: auto-pin new app signers (TOFU)' -- "$SIGNERS_FILE"
             gh auth setup-git --hostname github.com
             # Pull and rebase onto latest remote commits so concurrent pushes don't reject this push
+            git pull --rebase --autostash origin "$GITHUB_REF_NAME"
+            git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
+          fi
+
+      - name: Download discovered source URL snippets
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          pattern: 'source-override-*'
+          path: source-overrides
+          merge-multiple: true
+        continue-on-error: true
+
+      # Backfills missing base source overrides (apkmirror_path, *_url) atomically into config.json
+      - name: Auto-backfill discovered source URLs
+        if: ${{ !cancelled() && hashFiles('source-overrides/*.json') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIG_FILE: config.json
+          SNIPPET_DIR: source-overrides
+        run: |
+          node .github/scripts/pipeline/apply-source-overrides.js
+          if ! git diff --quiet -- config.json; then
+            git -c user.name='GitHub Actions' -c user.email='actions@github.com' \
+              commit -m 'chore: backfill discovered APK source URLs' -- config.json
+            gh auth setup-git --hostname github.com
             git pull --rebase --autostash origin "$GITHUB_REF_NAME"
             git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
           fi
