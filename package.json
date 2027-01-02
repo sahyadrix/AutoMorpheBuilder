@@ -8,7 +8,7 @@
   "scripts": {
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --forceExit --coverage",
     "test:ui": "node --test ui/test/*.test.mjs",
-    "lint": "eslint .github/scripts src scripts",
+    "lint": "eslint .github/scripts src scripts ui/assets",
     "validate:config": "node scripts/validate-config.js",
     "validate:agent-docs": "node scripts/check-agents-doc.js",
     "generate:readme": "node scripts/generate-readme-tables.js",

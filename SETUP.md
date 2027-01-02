@@ -10,10 +10,10 @@ Follow this guide if you want to build and sign your own patched Android apps. I
 
 ## 1. Make your own copy on GitHub
 
-1. Sign in and open [AutoMorpheBuilder on GitHub](https://github.com/nxn94/AutoMorpheBuilder).
+1. Sign in and open [AutoMorpheBuilder on GitHub](https://github.com/sahyadrix/AutoMorpheBuilder).
 2. Click **Fork** near the top right. A fork is a copy of the project under your account, with its own settings, build runs, and releases.
 3. Choose your account as the owner. Leave **Copy the `main` branch only** checked if GitHub offers it, then click **Create fork**.
-4. Check that the page now says `YOUR-USERNAME/AutoMorpheBuilder`, not `nxn94/AutoMorpheBuilder`. Make all the changes below in **your fork**.
+4. Check that the page now says `YOUR-USERNAME/AutoMorpheBuilder`, not `sahyadrix/AutoMorpheBuilder`. Make all the changes below in **your fork**.
 5. Open **Actions**. If GitHub shows a button like **I understand my workflows, go ahead and enable them**, click it. A workflow is a set of steps GitHub runs for you.
 
 > A fork of this public project is public. APKs published to its **Releases** page can be downloaded by other people. Review the [legal and security notice](README.md) before publishing. Your signing file and passwords must never be added to the repository files.
@@ -73,7 +73,7 @@ Android checks an app's signature when you install an update. A **keystore** is 
 
 GitHub's secret form takes text, not files. **Base64** turns the file into a line of text that GitHub can store and the workflow can turn back into a file. It isn't encryption. Treat the encoded text like the keystore itself, and don't use an online converter.
 
-1. In your fork, open **Settings → Environments → New environment**. Enter `signing` and click **Configure environment**. If `signing` already exists, open it instead. Only the job that signs and publishes APKs uses this environment. If you add deployment branch restrictions, allow the branch you plan to build from (normally `main`).
+1. In your fork, open **Settings → Environments → New environment**. Enter `signing` and click **Configure environment**. If `signing` already exists, open it instead. The `build` matrix job uses this environment to sign patched APKs in parallel. If you add deployment branch restrictions, allow the branch you plan to build from (normally `main`).
 2. Under **Environment secrets**, click **Add environment secret**. Set **Name** to `KEYSTORE_PASSWORD`, paste your keystore password into **Secret**, and save it.
 3. In your command window, run **one** of these commands to copy the keystore as text. If you created the example key, stay in the `morphe-signing` folder. If you're reusing a key, replace the path inside the quotes with the full path to your existing file.
 
@@ -125,7 +125,7 @@ GitHub keeps the [two newest builds per app by default](docs/release-process.md#
 
 1. Open your fork's **Code** tab and scroll to **Releases & Obtainium**. After a build publishes from your fork's default branch, GitHub updates the README buttons to point to your fork.
 2. Check the `owner/repository` name next to **Browse published releases**. If it matches your fork, tap an app's rounded Obtainium capsule pill to add it individually — or download [`obtainium-export.json`](obtainium-export.json) and import every app at once via **Obtainium → Import/Export → Obtainium Import**.
-3. If the README still names the original repository, don't use those buttons or export file. On Android, open **Obtainium → Add app** and paste your fork's repository URL, for example `https://github.com/YOUR-USERNAME/AutoMorpheBuilder`. Expand **Manual setup: Release Tag Filters** in the README and copy the filter for each app (`^youtube[ -]v[0-9]` for YouTube, `^ytmusic[ -]v[0-9]` for YouTube Music), then tap **Add**. Repeat for each app.
+3. If the README still names the original repository, don't use those buttons or export file. On Android, open **Obtainium → Add app** and paste your fork's repository URL, for example `https://github.com/YOUR-USERNAME/AutoMorpheBuilder`. Expand **Manual setup: Release Tag Filters** in the README and copy the filter for each app (`^youtube[ -]v(?:[0-9]|build-[0-9])` for YouTube, `^ytmusic[ -]v(?:[0-9]|build-[0-9])` for YouTube Music), then tap **Add**. Repeat for each app.
 
 You can refresh the capsule badges, icons, and bulk export without building another APK: in your fork, go to **Actions → Update patches.json from upstream repos → Run workflow**, select your default branch, and run it. To override any app's icon manually, place your image at `assets/icons/<name>.png` (the cache is checked before fetching from Google Play). If GitHub blocks automated README commits, the manual Obtainium setup still works.
 
@@ -140,7 +140,7 @@ When a change to `config.json` lands on your fork's `main` or `dev` branch, GitH
 1. In your fork's **Code** tab, open `config.json` or `patches.json` and download the raw file.
 2. Load it in the [AutoMorpheBuilder Web UI](https://sahyadrix.github.io/AutoMorpheBuilder/), make your changes, and download the edited file (or commit directly with a fine-grained PAT).
    To opt an app into experimental APK versions, set its **Target APK version** to **Experimental**. This does not change its patch-release channel.
-3. Back on GitHub, open the same file and click the pencil (**Edit this file**). Replace its contents with the text from the edited file, then click **Commit changes** to save it on `main`. The Web UI itself only downloads files; it doesn't save to GitHub.
+3. Back on GitHub, open the same file and click the pencil (**Edit this file**). Replace its contents with the text from the edited file, then click **Commit changes** to save it on `main` (or commit both files directly from the Web UI with a fine-grained GitHub PAT).
 
 ### 8b. Edit the JSON files directly
 

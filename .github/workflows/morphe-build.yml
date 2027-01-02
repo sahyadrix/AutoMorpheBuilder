@@ -559,74 +559,18 @@ jobs:
           retention-days: 1
 
       # Trust-On-First-Use (TOFU): if this app's package has no pinned SHA-256 yet in
-      # apk-signers.json, extract it and upload a snippet for create-release to commit.
+      # apk-signers.json, extract it via SignerDigests.java (never text-parsed stdout),
+      # cross-check upstream signatures[], and upload a snippet for create-release to commit.
       - name: Capture missing signer (TOFU)
         if: steps.getapk.outcome == 'success'
         env:
           APP_ID: ${{ matrix.appId }}
           APK: ${{ steps.getapk.outputs.apk }}
           APK_VERSION: ${{ steps.getapk.outputs.version }}
+          TOOLS_DIR: ${{ env.TOOLS_DIR }}
           ANDROID_HOME: /tmp/android-sdk
           ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION || env.ANDROID_BUILD_TOOLS_VERSION }}
-        run: |
-          SIGNERS_FILE=".github/scripts/apk-signers.json"
-          # Resolve virtual build IDs (e.g. sbrowserx) to their real Android source_package
-          PKG_ID=$(jq -r --arg id "$APP_ID" '.patch_repos[$id].source_package // $id' config.json)
-
-          if jq -e --arg pkg "$PKG_ID" 'has($pkg)' "$SIGNERS_FILE" >/dev/null 2>&1; then
-            echo "$PKG_ID is already pinned in apk-signers.json — skipping."
-            exit 0
-          fi
-
-          # Prefer apksigner on PATH, then fall back to searching build-tools/
-          APKSIGNER=$(command -v apksigner || find "$ANDROID_HOME/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n1 || true)
-          SHA256=""
-          SUBJECT=""
-          CERT_OUT=""
-          KT_OUT=""
-          KT_RAW_OUT=""
-
-          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
-            CERT_OUT=$("$APKSIGNER" verify --print-certs "$APK" 2>&1 || true)
-            SHA256=$(printf '%s\n' "$CERT_OUT" | sed -n 's/.*SHA-256 digest: \([0-9a-fA-F]*\).*/\1/p' | head -n1 | tr '[:upper:]' '[:lower:]')
-            SUBJECT=$(printf '%s\n' "$CERT_OUT" | sed -n 's/.*certificate DN: \(.*\)/\1/p' | head -n1)
-          fi
-
-          # Fallback 1: keytool -jarfile (works on single APKs if apksigner is unavailable)
-          if [ -z "$SHA256" ] && command -v keytool >/dev/null 2>&1; then
-            KT_OUT=$(keytool -printcert -jarfile "$APK" 2>&1 || true)
-            SHA256=$(printf '%s\n' "$KT_OUT" | sed -n 's/.*SHA256:[[:space:]]*\([0-9a-fA-F:]*\).*/\1/p' | head -n1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
-            SUBJECT=$(printf '%s\n' "$KT_OUT" | sed -n 's/.*Owner:[[:space:]]*\(.*\)/\1/p' | head -n1)
-          fi
-
-          # Fallback 2: unzip raw cert from META-INF/ (skips integrity checks on APKEditor-merged split bundles)
-          if [ -z "$SHA256" ] && command -v unzip >/dev/null 2>&1 && command -v keytool >/dev/null 2>&1; then
-            CERT_ENTRY=$(unzip -Z1 "$APK" 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' 2>/dev/null | head -n1 || true)
-            if [ -n "$CERT_ENTRY" ]; then
-              KT_RAW_OUT=$(unzip -p "$APK" "$CERT_ENTRY" | keytool -printcert 2>&1 || true)
-              SHA256=$(printf '%s\n' "$KT_RAW_OUT" | sed -n 's/.*SHA256:[[:space:]]*\([0-9a-fA-F:]*\).*/\1/p' | head -n1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
-              SUBJECT=$(printf '%s\n' "$KT_RAW_OUT" | sed -n 's/.*Owner:[[:space:]]*\(.*\)/\1/p' | head -n1)
-            fi
-          fi
-
-          if [ -z "$SHA256" ]; then
-            echo "::warning::Could not extract SHA-256 for $PKG_ID (from $APK). apksigner: $CERT_OUT | keytool: $KT_OUT | raw: $KT_RAW_OUT"
-            exit 0
-          fi
-
-          # Cross-check unpinned signer against upstream patches-list.json signatures[] when available
-          PKG_ID="$PKG_ID" SHA256="$SHA256" TOOLS_DIR="$TOOLS_DIR" \
-            node .github/scripts/pipeline/verify-unpinned-signer.js
-
-          mkdir -p out-signers
-          jq -n \
-            --arg pkg "$PKG_ID" \
-            --arg sha "$SHA256" \
-            --arg subj "$SUBJECT" \
-            --arg ver "$APK_VERSION" \
-            '{($pkg): {sha256: [$sha], subject: $subj, seen: $ver}}' \
-            > "out-signers/${PKG_ID}.json"
-          echo "::notice::Captured new signer for $PKG_ID ($SHA256)"
+        run: node .github/scripts/pipeline/capture-unpinned-signer.js
 
       - name: Upload new signer snippet
         if: hashFiles('out-signers/*.json') != ''
@@ -890,6 +834,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           SIGNERS_FILE=".github/scripts/apk-signers.json"
           UPDATED=false
           for f in new-signers/*.json; do
@@ -905,13 +850,13 @@ jobs:
           done
 
           if [ "$UPDATED" = true ]; then
+            echo "::add-mask::${GH_TOKEN}"
             jq -S '.' "$SIGNERS_FILE" > "${SIGNERS_FILE}.tmp" && mv "${SIGNERS_FILE}.tmp" "$SIGNERS_FILE"
             git -c user.name='GitHub Actions' -c user.email='actions@github.com' \
               commit -m 'chore: auto-pin new app signers (TOFU)' -- "$SIGNERS_FILE"
-            gh auth setup-git --hostname github.com
-            # Pull and rebase onto latest remote commits so concurrent pushes don't reject this push
-            git pull --rebase --autostash origin "$GITHUB_REF_NAME"
-            git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
+            BRANCH_NAME="${GITHUB_REF_NAME:-main}"
+            PUSH_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            bash .github/scripts/pipeline/push_with_rebase.sh "${PUSH_URL}" "${BRANCH_NAME}"
           fi
 
       - name: Download discovered source URL snippets
@@ -931,13 +876,15 @@ jobs:
           CONFIG_FILE: config.json
           SNIPPET_DIR: source-overrides
         run: |
+          set -euo pipefail
           node .github/scripts/pipeline/apply-source-overrides.js
           if ! git diff --quiet -- config.json; then
+            echo "::add-mask::${GH_TOKEN}"
             git -c user.name='GitHub Actions' -c user.email='actions@github.com' \
               commit -m 'chore: backfill discovered APK source URLs' -- config.json
-            gh auth setup-git --hostname github.com
-            git pull --rebase --autostash origin "$GITHUB_REF_NAME"
-            git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
+            BRANCH_NAME="${GITHUB_REF_NAME:-main}"
+            PUSH_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            bash .github/scripts/pipeline/push_with_rebase.sh "${PUSH_URL}" "${BRANCH_NAME}"
           fi
 
       - name: Delete this run's temporary artifacts
@@ -951,24 +898,13 @@ jobs:
       # Keep only the single newest `apk-<appId>-*` cache entry per app so older
       # versions (e.g. after a patch repo version bump) are deleted automatically
       # and shared caches (Playwright, apkeep, .mpp, apk-urls) stay protected.
-      # Uses `sub("-[0-9].*$"; "")` instead of `split("-")[1]` so hyphenated app IDs
-      # (e.g. `image-date-fixer`) are grouped accurately.
       - name: Prune stale APK caches (keep 1 per app)
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh cache list --json id,key,lastAccessedAt --limit 500 \
-            | jq -r '
-                map(select(.key | startswith("apk-")))
-                | group_by(.key | sub("-[0-9].*$"; ""))
-                | map(sort_by(.lastAccessedAt) | reverse | .[1:][])
-                | .[].id
-              ' \
-            | while read -r id; do
-                [ -n "$id" ] || continue
-                gh cache delete "$id" || true
-              done
+          # Delete up to 6 stale caches concurrently (safe: create-release runs alone).
+          CACHE_DELETE_CONCURRENCY: '6'
+        run: bash .github/scripts/pipeline/prune_stale_caches.sh
 
       - name: Refresh Obtainium links on the fork
         if: >-
@@ -978,13 +914,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           node scripts/generate-readme-tables.js
           git add -A README.md obtainium-export.json assets/badges
           if git diff --cached --quiet; then exit 0; fi
+          echo "::add-mask::${GH_TOKEN}"
           git -c user.name='GitHub Actions' -c user.email='actions@github.com' \
             commit -m 'chore: point Obtainium links at this fork'
-          gh auth setup-git --hostname github.com
-          git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
+          BRANCH_NAME="${GITHUB_REF_NAME:-main}"
+          PUSH_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          bash .github/scripts/pipeline/push_with_rebase.sh "${PUSH_URL}" "${BRANCH_NAME}"
 
   # ---------------------------------------------------------------------------
   # Job 5: notify-telegram

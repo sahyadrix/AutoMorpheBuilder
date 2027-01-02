@@ -10,7 +10,7 @@ Only the latest commit on the default branch (`main`) of this repository receive
 
 Report privately via GitHub's private vulnerability reporting:
 
-**https://github.com/nxn94/AutoMorpheBuilder/security/advisories/new**
+**https://github.com/sahyadrix/AutoMorpheBuilder/security/advisories/new**
 
 Include:
 
@@ -29,7 +29,7 @@ This pipeline signs patched APKs with **your** keystore (`KEYSTORE_BASE64` / `KE
 - **Never** reuse your production keystore for testing. Generate a throwaway PKCS12/JKS keystore per experiment.
 - **Never** commit keystore files. The repository's `.gitignore` blocks `*.jks`, `*.keystore`, `*.p12`, `*.pfx`, `*.pem`, `*.b64`, and `morphe.jks*` for this reason — keep it that way.
 - **Rotate** your keystore if you suspect it has leaked (a leaked keystore lets an attacker sign malicious APKs that your device will trust).
-- In the build workflow, `create-release` has `contents: write` to publish and prune releases. `check-versions` and `build` do not have `contents: write` or access to signing secrets. The separate metadata refresh workflow can write `patches.json` and `README.md`.
+- In the build workflow, `build` uses the `signing` environment to sign patched APKs in parallel via `sign_apks.sh` after `morphe-desktop patch --unsigned` completes, and `create-release` has `contents: write` / `actions: write` to publish releases, prune old releases/caches, and commit auto-pinned TOFU signers and discovered source overrides. `check-versions` runs without signing secrets or write permissions. The separate metadata refresh workflow can write `patches.json` and `README.md`.
 
 ## Sanitising logs
 
@@ -40,7 +40,7 @@ Before pasting workflow logs anywhere public (issues, PRs, discussions, chat):
 3. Strip signed delivery URLs (including release asset redirects) and private APK URLs. Keep the hostname and HTTP status if they help explain a failure.
 4. If a log contains an APKMirror session cookie, replace it with `<cookie redacted>`.
 
-`morphe-build.yml` runs only on `workflow_dispatch` or `schedule`, not on pull requests. PR validation runs without signing secrets. Only `create-release` uses the `signing` environment. Optional Telegram credentials are repository Actions secrets used only by the sending step; never put the token or chat ID in `config.json` or logs.
+`morphe-build.yml` runs only on `workflow_dispatch` or `schedule`, not on pull requests. PR validation runs without signing secrets. The `build` matrix job uses the `signing` environment (for parallel APK signing after patching); `create-release` holds `contents: write` and `actions: write` for publishing and cleanup. Optional Telegram credentials are repository Actions secrets used only by the sending step; never put the token or chat ID in `config.json` or logs.
 
 ## Out of scope
 

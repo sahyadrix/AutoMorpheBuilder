@@ -80,6 +80,7 @@ jobs:
           else
             COMMIT_MSG="chore: sync patches from upstream repos"
           fi
+          COMMITTED_FILES="$(git diff --cached --name-only | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
           git commit -m "$COMMIT_MSG"
           # `actions/checkout` is invoked with `persist-credentials:
           # false` (hardening commit 0883d8c) so the auto-provisioned
@@ -90,4 +91,4 @@ jobs:
           BRANCH_NAME="${GITHUB_REF_NAME:-main}"
           PUSH_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           bash .github/scripts/pipeline/push_with_rebase.sh "${PUSH_URL}" "${BRANCH_NAME}"
-          echo "::notice::Committed and pushed: $(git diff --cached --name-only | tr '\n' ' ')"
+          echo "::notice::Committed and pushed: ${COMMITTED_FILES}"

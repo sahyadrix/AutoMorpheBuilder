@@ -7,10 +7,10 @@ This document describes how AutoMorpheBuilder produces, tags, publishes, and pru
 The `morphe-build.yml` workflow runs 3× daily (**07:25 AM, 03:25 PM, and 11:25 PM IST**) and on `workflow_dispatch`. The full pipeline is:
 
 1. **`check-versions`** resolves per-app patch tags and the CLI tag, then filters runs using complete assets and matching build-input provenance. Manual runs bypass this check for named **apps** or for all compatible apps with **force**.
-2. **`build`** (matrix per app, no signing secrets) downloads the APK and runs `morphe-desktop patch --unsigned`. `create-release` then signs each APK with `apksigner` before publishing.
-3. **`create-release`** (the only job gated by the `signing` environment) downloads unsigned APK artifacts via `pattern: '*-v*'` + `merge-multiple: true`, aligns when needed, signs and verifies every APK, publishes one GitHub Release per app, then prunes the oldest beyond `KEEP_COUNT`.
+2. **`build`** (matrix per app, `environment: signing`) downloads the APK, runs `morphe-desktop patch --unsigned`, strips unused native ABIs (keeping `arm64-v8a`), and signs/verifies each APK in parallel with `apksigner` (`sign_apks.sh`).
+3. **`create-release`** (`contents: write`, `actions: write`) downloads already-signed APK artifacts via `pattern: '*-v*'` + `merge-multiple: true`, publishes one GitHub Release per app, prunes old releases beyond `KEEP_COUNT` and stale caches in parallel, and commits any TOFU signers or discovered source overrides.
 
-Signing runs in `create-release`, not in the build matrix: third-party patch code never runs in the job that holds the keystore. Any signing failure stops the job before publication. Use PKCS12 or JKS; convert an existing BKS keystore locally while preserving its private key and certificate rather than generating a new signing identity.
+Signing runs in parallel inside the `build` matrix using the `signing` environment so `create-release` stays fast. Any signing failure stops the job before publication. Use PKCS12 or JKS; convert an existing BKS keystore locally while preserving its private key and certificate rather than generating a new signing identity.
 
 See `docs/architecture.md` for the job graph and the signing model.
 

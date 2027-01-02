@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { verifyUnpinnedSigner } = require('../pipeline/verify-unpinned-signer');
+const { captureUnpinnedSigner } = require('../pipeline/capture-unpinned-signer');
 const {
   isValidOverride,
   mergeSourceOverrides,
@@ -84,6 +85,57 @@ describe('apply-source-overrides', () => {
         'com.example.app': { apkcube_url: 'https://apkcube.com/com.example.app' },
       });
       expect(readJsonOrNull(path.join(dir, 'missing.json'))).toBeNull();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('capture-unpinned-signer', () => {
+  const shaA = 'a'.repeat(64);
+  const shaB = 'b'.repeat(64);
+
+  test('skips when source_package is already pinned', () => {
+    const res = captureUnpinnedSigner({
+      appId: 'sbrowserx',
+      apkPath: 'apps/sbrowserx.apk',
+      config: { patch_repos: { sbrowserx: { source_package: 'com.sec.android.app.sbrowser' } } },
+      signers: { 'com.sec.android.app.sbrowser': { sha256: [shaA] } },
+      extract: () => { throw new Error('must not be called'); },
+    });
+    expect(res).toEqual({ status: 'already-pinned', pkgId: 'com.sec.android.app.sbrowser' });
+  });
+
+  test('returns mismatch when extracted digest disagrees with upstream signatures[]', () => {
+    const res = captureUnpinnedSigner({
+      appId: 'com.example.app',
+      apkPath: 'apps/example.apk',
+      config: { patch_repos: { 'com.example.app': {} } },
+      signers: {},
+      patchList: { patches: [{ compatiblePackages: [{ packageName: 'com.example.app', signatures: [shaA] }] }] },
+      extract: () => ({ sha256: [shaB], subject: 'CN=Fake' }),
+    });
+    expect(res.status).toBe('mismatch');
+    expect(res.sha256).toBe(shaB);
+  });
+
+  test('writes snippet atomically when unpinned signer passes upstream verification', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tofu-cap-'));
+    try {
+      const res = captureUnpinnedSigner({
+        appId: 'com.example.app',
+        apkPath: 'apps/example.apk',
+        apkVersion: '1.2.3',
+        config: { patch_repos: { 'com.example.app': {} } },
+        signers: {},
+        patchList: { patches: [{ compatiblePackages: [{ packageName: 'com.example.app', signatures: [shaA] }] }] },
+        outDir: dir,
+        extract: (_apk, _tool, ver) => ({ sha256: [shaA], subject: 'CN=Real', seen: ver }),
+      });
+      expect(res.status).toBe('captured');
+      expect(readJsonOrNull(res.outFile)).toEqual({
+        'com.example.app': { sha256: [shaA], subject: 'CN=Real', seen: '1.2.3' },
+      });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

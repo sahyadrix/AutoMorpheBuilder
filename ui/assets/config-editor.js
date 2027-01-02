@@ -762,7 +762,7 @@ export class ConfigEditor {
       placeholder: 'https://apkcombo.com/...',
       onInput: (v) => setOptStr('apkcombo_url', v),
     }));
-    ovGrid.appendChild(makeTextField({
+    ovGrid.appendChild(makeInputField({
       label: 'APKCube URL',
       codeKey: 'apkcube_url',
       value: app.apkcube_url || '',

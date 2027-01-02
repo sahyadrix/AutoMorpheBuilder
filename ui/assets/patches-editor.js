@@ -19,7 +19,7 @@
  */
 
 import { validatePatches } from './validate.js';
-import { analyzeAppPatches } from './patch-meta.js';
+import { analyzeAppPatches, PLAY_STORE_SHIELD_NAMES } from './patch-meta.js';
 
 // ---------------------------------------------------------------------------
 // 1. Constants & Pure Helpers
@@ -27,11 +27,6 @@ import { analyzeAppPatches } from './patch-meta.js';
 
 const UNIVERSAL_PLAY_STORE_REPO = 'MorpheApp/morphe-patches';
 const UNIVERSAL_PLAY_STORE_PATCH = 'Disable Play Store updates';
-const PLAY_STORE_SHIELD_NAMES = new Set([
-  'disable play store updates',
-  'change version code',
-  'photos play store update shield',
-]);
 
 /**
  * Flatten `appConfig.extra_patches` into `{ repo, name }[]`.

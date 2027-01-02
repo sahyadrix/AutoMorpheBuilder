@@ -343,6 +343,6 @@ function judgeUnpinnedSigner(gotDigests, { upstreamDigests = [], quorumDigests =
 
 module.exports = {
   parseSignerOutput, findApksignerJar, judge, baseEntry, bundleApks, readSigners, checkSigner,
-  upstreamSignatures, judgeUnpinnedSigner,
+  unlistedEntry, upstreamSignatures, judgeUnpinnedSigner,
   UnsignedApkError, SIGNERS_FILE, HELPER,
 };

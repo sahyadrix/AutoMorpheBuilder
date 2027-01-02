@@ -5,11 +5,11 @@ AutoMorpheBuilder is a **GitHub Actions pipeline** that produces signed, patched
 ## High-level flow
 
 1. **`check-versions`** resolves per-app patch tags and the CLI tag, then skips only complete releases with matching build-input provenance. A manual run can bypass that check for named **apps** or for all compatible apps with **force**.
-2. **`build`** (matrix per app, no signing secrets) downloads the APK, runs `morphe-desktop patch --unsigned`, and uploads an unsigned APK artifact.
-3. **`create-release`** (gated by the `signing` GitHub environment) downloads the unsigned APKs, signs and verifies them with `apksigner`, publishes one GitHub Release per app, and prunes the oldest beyond `KEEP_COUNT`.
+2. **`build`** (matrix per app, `environment: signing`) downloads the APK, captures unpinned TOFU signers via `capture-unpinned-signer.js`, runs `morphe-desktop patch --unsigned`, strips unused native ABIs (keeping `arm64-v8a`), signs and verifies with `apksigner` (`sign_apks.sh`), and uploads the signed APK artifact.
+3. **`create-release`** (`contents: write`, `actions: write`) downloads the already-signed APKs, publishes one GitHub Release per app, prunes old releases beyond `KEEP_COUNT`, commits new TOFU signers / discovered source URLs via `push_with_rebase.sh`, and cleans up temporary artifacts and stale APK caches in parallel.
 4. **`report-compat-failures`** runs only when the compat probe dropped an app. It fails the run and names the dropped apps, while the remaining apps still build.
 
-`build` patches with `morphe-desktop patch --unsigned` and holds no signing secrets. `create-release`, which runs no patch code, decodes the keystore and signs with `apksigner` (`sign_apks.sh`), then verifies each APK. Separate jobs matter: a later step in the same job could be reached by a process a malicious patch left running.
+`build` signs patched APKs in parallel using the `signing` environment so `create-release` only publishes, prunes, and commits metadata. Any signing failure stops the build job before publication.
 
 
 
@@ -75,10 +75,10 @@ Runs first. Failures here short-circuit the rest of the workflow.
 | Compat probe | `scripts/compat-probe.js` | Checks bundle/CLI compatibility and resolves APK versions. Apps using `additional_patch_repos` derive metadata from the verified `.mpp` for each exact release and intersect the enabled patches' supported versions. The single-source path retains its `list-versions` fallback. |
 | Filter matrix by existing releases | `pipeline/check_existing_releases.sh` | Uses the resolved APK target and drops entries whose release has matching build-input provenance and all required assets. A failed release lookup keeps the app in the matrix. A managed multi-source app without a verified common target cannot enter the matrix. `FORCE_BUILD=1` skips the existing-release check, not compatibility. |
 | Node dependencies | `actions/setup-node` + `npm ci` | Installed once before configuration validation; matrix jobs use the npm cache with `npm ci --omit=dev`. |
-| Cache + install Playwright | `actions/cache@v5` + `pipeline/install_playwright.sh` | The custom installer bypasses a yauzl extraction bug in Playwright 1.58. |
+| Cache + install Playwright | `actions/cache@v6.1.0` + `pipeline/install_playwright.sh` | The custom installer bypasses a yauzl extraction bug in Playwright 1.58. |
 | Install apkeep + aapt | `pipeline/install_apkeep.sh` + `pipeline/install_aapt.sh` | apkeep is pinned to SHA-256 against `APKEEP_VERSION`. The Actions cache key includes `hashFiles('install_apkeep.sh')`, so bumping the pin drops the cached binary, and the script re-installs any existing binary whose SHA-256 does not match the pin instead of trusting it. |
 | Install optional goopdl | `pipeline/install_goopdl.sh` | Commit-pinned Python virtualenv; installation failure warns without disabling existing sources. Also installed in each build job. Skipped on GitHub-hosted runners unless repository variable `GOOPDL_ON_GITHUB_RUNNERS` is `on`. |
-| Pre-download APKs in parallel | `pipeline/pre_download_apks.sh` | Per-app `&` + `wait`. Honours `SKIP_LIST` from the filter step. Each downloader is limited to `PRE_DOWNLOAD_TIMEOUT_SECONDS` (default 180); a timed-out app is reported as `FAILED:timeout` and the build job downloads it itself, so a hung source cannot hold `check-versions` until its 15-minute limit. Shares one job-local APKMirror pacing gate (`apkmirror-pacing.js`). Calls `update-download-urls.js` per app (writes back only when `auto_update_urls=true` and no `pin_version` is set). Artifacts are uploaded per app via `pipeline/upload-pre-downloaded-apks.js`. |
+| Pre-download APKs in parallel | `pipeline/pre_download_apks.sh` | Per-app `&` + `wait`. Honours `SKIP_LIST` from the filter step. Each downloader is limited to `PRE_DOWNLOAD_TIMEOUT_SECONDS` (workflow sets `90`; hybrid cap `PRE_DOWNLOAD_MAX_APPS=18`, `PRE_DOWNLOAD_CONCURRENCY=8`); a timed-out app is reported as `FAILED:timeout` and the build job downloads it itself, so a hung source cannot hold `check-versions` until its 15-minute limit. Shares one job-local APKMirror pacing gate (`apkmirror-pacing.js`). Calls `update-download-urls.js` per app (writes back only when `auto_update_urls=true` and no `pin_version` is set). Artifacts are uploaded per app via the local JS action `.github/actions/upload-pre-downloaded-apks` (`pipeline/upload-pre-downloaded-apks.js`). |
 
 Repository variable `PRE_DOWNLOAD=off` skips the pre-download and its artifact. Each `build` job then downloads its own APK, which saves `check-versions` time and artifact storage for forks that build few apps. The default is unchanged.
 
@@ -86,7 +86,7 @@ Repository variable `DAILY_BUILDS=paused` skips scheduled runs, for forks that s
 
 **Notes:**
 
-- The CLI jar is **never** cached. `download_morphe_tools.sh` always `rm -f` and re-downloads it, because `actions/cache@v5` only saves on a cache miss — a restore would silently put a stale jar back into `tools/`. Both download scripts verify the jar's `Implementation-Version` from `META-INF/MANIFEST.MF` matches `CLI_VERSION` after download.
+- The CLI jar is **never** cached. `download_morphe_tools.sh` always `rm -f` and re-downloads it, because `actions/cache@v6.1.0` only saves on a cache miss — a restore would silently put a stale jar back into `tools/`. Both download scripts verify the jar's `Implementation-Version` from `META-INF/MANIFEST.MF` matches `CLI_VERSION` after download.
 - The compat probe classifies stderr for `NoSuchMethodError`, `NoClassDefFoundError`, `IncompatibleClassChangeError`, `VerifyError`, `LinkageError` and emits an actionable `::error::` ("bump cli or pin each affected app to an older patch tag") instead of waiting 30 minutes for the matrix to surface the same crash.
 
 ### APKPure by exact build number

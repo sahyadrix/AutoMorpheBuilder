@@ -18,7 +18,7 @@ const CACHE_PREFIX = 'amb-ui-meta:';
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 
 /** @constant {Set<string>} Patches that block Play Store updates (overlapping). */
-const PLAY_STORE_SHIELD_NAMES = new Set([
+export const PLAY_STORE_SHIELD_NAMES = new Set([
   'disable play store updates',
   'change version code',
   'photos play store update shield',
