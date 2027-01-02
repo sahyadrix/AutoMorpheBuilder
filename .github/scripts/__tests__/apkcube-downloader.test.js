@@ -19,6 +19,7 @@ const {
   buildAppBaseUrl,
   parseSearchBaseUrl,
   findVersionDownloadUrl,
+  extractFinalDownloadUrl,
 } = require('../apkcube-downloader');
 
 describe('apkcube-downloader', () => {
@@ -62,5 +63,17 @@ describe('apkcube-downloader', () => {
     expect(findVersionDownloadUrl(oldVersionsHtml, '1.3.56'))
       .toBe('https://apkcube.com/notialarm-smart-alert-filter/com.soosu.notialarm/1.3.56');
     expect(findVersionDownloadUrl(oldVersionsHtml, '1.3.55')).toBe('');
+  });
+
+  test('extractFinalDownloadUrl handles anchors, data attrs, meta refresh, and script JSON', () => {
+    expect(extractFinalDownloadUrl('<a href="https://cdn.example/app.apks?t=1">Get</a>'))
+      .toBe('https://cdn.example/app.apks?t=1');
+    expect(extractFinalDownloadUrl('<button data-download-url="https://cdn.example/file.xapk">Go</button>'))
+      .toBe('https://cdn.example/file.xapk');
+    expect(extractFinalDownloadUrl('<meta http-equiv="refresh" content="0;url=https://cdn.example/meta.apk">'))
+      .toBe('https://cdn.example/meta.apk');
+    expect(extractFinalDownloadUrl('<script>const u = "https:\\/\\/cdn.example\\/pkg.apks?sig=abc";</script>'))
+      .toBe('https://cdn.example/pkg.apks?sig=abc');
+    expect(extractFinalDownloadUrl('<html><body>No link</body></html>')).toBe('');
   });
 });

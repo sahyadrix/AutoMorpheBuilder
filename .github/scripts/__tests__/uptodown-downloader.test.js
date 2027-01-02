@@ -28,6 +28,7 @@ const { loadConfig } = require('../../../src/download/config');
 const { isChallenge, fetchFromSolverHtml } = require('../cf_get');
 const {
   getUptodownUrl,
+  buildSearchUrl,
   parseSearchBaseUrl,
   discoverUptodownUrl,
   resolveUptodownUrl,
@@ -174,6 +175,11 @@ describe('uptodown-downloader', () => {
     expect(
       parseSearchBaseUrl(onlyTrending, 'eu.duong.imagedatefixer', 'image-date-fixer'),
     ).toBeNull();
+  });
+
+  test('buildSearchUrl uses ?query= parameter', () => {
+    expect(buildSearchUrl('com.example.app'))
+      .toBe('https://en.uptodown.com/android/search?query=com.example.app');
   });
 
   test('discoverUptodownUrl searches by packageId and falls back to app name', async () => {

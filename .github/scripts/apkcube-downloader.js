@@ -331,6 +331,49 @@ function findVersionDownloadUrl(html, version) {
 }
 
 /**
+ * Extract the final direct archive download URL from an APKCube version page.
+ * Handles plain anchors, `data-url`/`data-href`/`data-download-url` attributes,
+ * `<meta http-equiv="refresh">`, and inline script/JSON archive URLs.
+ *
+ * @param {string} html
+ * @returns {string}
+ */
+function extractFinalDownloadUrl(html) {
+  const raw = String(html || '');
+  const $p = htmlParser.load(raw);
+
+  // 1. Plain anchor links pointing directly to an archive or marked `download`.
+  const directAnchor =
+    $p('a[href*=".xapk"], a[href*=".apk"], a[href*=".apkm"], a[href*=".apks"]').first().attr('href') ||
+    $p('a[download][href]').first().attr('href') ||
+    '';
+  if (directAnchor.trim()) return toAbsoluteUrl(directAnchor.trim());
+
+  // 2. Data attributes on download buttons/containers.
+  const dataAttr =
+    $p('[data-download-url], [data-url], [data-href]').filter((_, el) => {
+      const val = String($p(el).attr('data-download-url') || $p(el).attr('data-url') || $p(el).attr('data-href') || '');
+      return /\.(apk|xapk|apkm|apks)(\?|$)/i.test(val) || /^https?:\/\//i.test(val);
+    }).first();
+  if (dataAttr.length) {
+    const val = String(dataAttr.attr('data-download-url') || dataAttr.attr('data-url') || dataAttr.attr('data-href') || '').trim();
+    if (val) return toAbsoluteUrl(val);
+  }
+
+  // 3. <meta http-equiv="refresh" content="0;url=...">
+  const metaContent = String($p('meta[http-equiv="refresh" i]').attr('content') || '');
+  const metaMatch = metaContent.match(/url\s*=\s*['"]?([^'">\s]+)/i);
+  if (metaMatch && metaMatch[1]) return toAbsoluteUrl(metaMatch[1].trim());
+
+  // 4. Inline script/JSON URL ending in an archive extension (unescape JSON slashes first).
+  const unescaped = raw.replace(/\\\//g, '/');
+  const scriptMatch = unescaped.match(/https?:\/\/[^"'\s<>\\)]+?\.(?:xapk|apkm|apks|apk)(?:\?[^"'\s<>\\)]*)?/i);
+  if (scriptMatch) return scriptMatch[0];
+
+  return '';
+}
+
+/**
  * Resolve a direct APKCube download URL for the exact `version` of `packageId`.
  *
  * @param {string} packageId
@@ -399,13 +442,7 @@ async function resolveApkcubeUrl(packageId, version) {
   // Step 3: Follow the version download page to extract the final signed archive link.
   console.error(`[apkcube] Version page: ${downloadUrl}`);
   const pageHtml = await fetchHtml(downloadUrl);
-  const $p = htmlParser.load(pageHtml);
-  const finalHref =
-    $p('a[href*=".xapk"], a[href*=".apk"], a[href*=".apkm"], a[href*=".apks"]').first().attr('href') ||
-    $p('a[download][href]').first().attr('href') ||
-    '';
-
-  const finalUrl = toAbsoluteUrl(finalHref.trim());
+  const finalUrl = extractFinalDownloadUrl(pageHtml);
   if (!finalUrl) {
     throw new Error(`[apkcube] Download link not found on ${downloadUrl}`);
   }
@@ -440,6 +477,7 @@ module.exports = {
   buildAppBaseUrl,
   parseSearchBaseUrl,
   findVersionDownloadUrl,
+  extractFinalDownloadUrl,
   discoverApkcubeUrl,
   resolveApkcubeUrl,
 };

@@ -191,6 +191,16 @@ function parseSearchBaseUrl(html, packageId, query = null) {
  * @param {string|null} [appName]
  * @returns {Promise<string|null>}
  */
+/**
+ * Build the Uptodown Android search URL using the current `?query=` parameter.
+ *
+ * @param {string} query
+ * @returns {string}
+ */
+function buildSearchUrl(query) {
+  return `${UPTODOWN_SEARCH_URL}?query=${encodeURIComponent(String(query || '').trim())}`;
+}
+
 async function discoverUptodownUrl(packageId, appName = getAppName(packageId)) {
   const queries = [packageId];
   if (appName && appName.toLowerCase() !== String(packageId || '').toLowerCase()) {
@@ -199,7 +209,7 @@ async function discoverUptodownUrl(packageId, appName = getAppName(packageId)) {
 
   for (const query of queries) {
     if (!query) continue;
-    const searchUrl = `${UPTODOWN_SEARCH_URL}?q=${encodeURIComponent(query)}`;
+    const searchUrl = buildSearchUrl(query);
     console.error(`[uptodown] Discovering app URL via search: ${searchUrl}`);
     try {
       const html = await fetchHtml(searchUrl);
@@ -295,6 +305,7 @@ async function resolveUptodownUrl(packageId, version) {
 
 module.exports = {
   getUptodownUrl,
+  buildSearchUrl,
   discoverUptodownUrl,
   parseSearchBaseUrl,
   resolveUptodownUrl,
