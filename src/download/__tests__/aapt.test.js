@@ -145,5 +145,18 @@ describe('download/aapt', () => {
       // depend on it being absent.
       expect(typeof childProcess.execFileSync).toBe('function');
     });
+
+    test('surfaces actual aapt dump error instead of misleading not-available message', () => {
+      const badApk = () => {
+        const err = new Error('Command failed');
+        err.stderr = 'ERROR: dump failed because no AndroidManifest.xml found\n';
+        throw err;
+      };
+      expect(validateApkVersion('/path/to/bad.apk', '1.0.0', { execFileSyncImpl: badApk })).toEqual({
+        valid: false,
+        actualVersion: 'unknown',
+        error: 'aapt dump failed: ERROR: dump failed because no AndroidManifest.xml found',
+      });
+    });
   });
 });

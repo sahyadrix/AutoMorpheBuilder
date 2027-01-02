@@ -80,14 +80,24 @@ function validateApkVersion(apkPath, expectedVersion, opts = {}) {
   let output;
   try {
     output = execFileSyncImpl('aapt', ['dump', 'badging', apkPath], { encoding: 'utf8', timeout: opts.timeoutMs?.() });
-  } catch (_e) {
+  } catch (err1) {
     try {
       output = execFileSyncImpl('aapt2', ['dump', 'badging', apkPath], { encoding: 'utf8', timeout: opts.timeoutMs?.() });
-    } catch (_e2) {
+    } catch (err2) {
+      const missingBoth = err1?.code === 'ENOENT' && err2?.code === 'ENOENT';
+      if (missingBoth) {
+        return {
+          valid: false,
+          actualVersion: 'unknown',
+          error: 'aapt not available - cannot validate version',
+        };
+      }
+      const primary = err1?.code !== 'ENOENT' ? err1 : err2;
+      const detail = String(primary?.stderr || primary?.message || '').split(/\r?\n/).find((l) => l.trim()) || 'unknown error';
       return {
         valid: false,
         actualVersion: 'unknown',
-        error: 'aapt not available - cannot validate version',
+        error: `aapt dump failed: ${detail.trim()}`,
       };
     }
   }
