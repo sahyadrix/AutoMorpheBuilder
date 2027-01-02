@@ -109,42 +109,7 @@ function findAaptCandidates(env = process.env) {
   return candidates;
 }
 
-/**
- * Return false only when `apkPath` exists on disk, has at least 4 bytes, and
- * does not start with the ZIP local-file-header magic (`PK\x03\x04`).
- * Avoids noisy repeated `aapt dump badging` failures on HTML/error payloads.
- *
- * @param {string} apkPath
- * @returns {boolean}
- */
-function hasZipMagicOrUnreadable(apkPath) {
-  const fs = require('node:fs');
-  let fd;
-  try {
-    fd = fs.openSync(apkPath, 'r');
-    const buf = Buffer.alloc(4);
-    const bytesRead = fs.readSync(fd, buf, 0, 4, 0);
-    if (bytesRead < 4) return false;
-    return buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04;
-  } catch {
-    return true;
-  } finally {
-    if (fd !== undefined) {
-      try { fs.closeSync(fd); } catch { /* ignore */ }
-    }
-  }
-}
-
 function validateApkVersion(apkPath, expectedVersion, opts = {}) {
-  // Fast-fail on HTML/error payloads before invoking aapt/aapt2 repeatedly.
-  if (!hasZipMagicOrUnreadable(apkPath)) {
-    return {
-      valid: false,
-      actualVersion: 'unknown',
-      error: 'downloaded file is not a valid APK/ZIP archive',
-    };
-  }
-
   // Lazy require so the module-load cost only hits the
   // validateApkVersion path (it's not used by the URL-only
   // resolver paths).
@@ -169,6 +134,10 @@ function validateApkVersion(apkPath, expectedVersion, opts = {}) {
       if (err && err.code === 'ENOENT') continue;
       foundBinary = true;
       lastExecError = err;
+      // Stop immediately when the file itself is not a valid APK/ZIP archive
+      // so remaining aapt/aapt2 candidates aren't invoked on the same bad file.
+      const msg = String(err.stderr || err.message || '');
+      if (/failed opening zip|Invalid file|no AndroidManifest\.xml/i.test(msg)) break;
     }
   }
 
