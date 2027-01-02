@@ -169,7 +169,7 @@ const TIMEOUTS = {
   commandDefault:     120_000,   // runCommand fallback when no override given.
   playwrightDownload:  60_000,   // page.waitForEvent('download') ceiling.
   apkpureVariants:     60_000,   // all of APKPure's other variants of one version, together.
-  totalDownload:      240_000,   // download(): best effort ceiling (4 sources x 60s max; caller kills at 600s).
+  totalDownload:      300_000,   // download(): best effort ceiling (5 sources x 60s max; caller kills at 600s).
   minStepRemaining:    30_000,   // do not start a new step with less than this left.
 };
 
@@ -986,7 +986,11 @@ async function downloadWithUrl(url, outputDir, packageId, version, opts = {}) {
         if (detectApkShape(outputPath, limits) === 'bundle') {
           console.error('[download-url] Split package detected — skipping aapt version check (caller validates inner base.apk)');
         } else {
-          const validation = validateApkVersion(outputPath, version, { execFileSyncImpl: opts.execFileSyncImpl, timeoutMs: opts.timeoutMs });
+          const validation = validateApkVersion(outputPath, version, {
+            expectedPackage: packageId,
+            execFileSyncImpl: opts.execFileSyncImpl,
+            timeoutMs: opts.timeoutMs,
+          });
           if (!validation.valid) {
             throw new Error(`VERSION MISMATCH: expected ${version}, got ${validation.actualVersion}${validation.error ? ` (${validation.error})` : ''}`);
           }
@@ -1285,7 +1289,10 @@ async function downloadWithApkeep(packageId, version, outputDir, opts = {}) {
 
         const isSplitPackage = /\.(xapk|apkm|apks)$/i.test(apkPath);
         if (!isSplitPackage) {
-          const validation = validateApkVersion(apkPath, version, { execFileSyncImpl: opts.execFileSyncImpl });
+          const validation = validateApkVersion(apkPath, version, {
+            expectedPackage: packageId,
+            execFileSyncImpl: opts.execFileSyncImpl,
+          });
           if (!validation.valid) {
             try { fs.unlinkSync(apkPath); } catch { /* best-effort */ }
             throw new Error(`VERSION MISMATCH: Downloaded APK v${validation.actualVersion} but wanted v${version}. ${validation.error || 'The requested version is not available from APKPure.'}`);

@@ -31,6 +31,19 @@
 const { versionMatches } = require('./version-match');
 
 const VERSION_NAME_RE = /versionName='([^']+)'/;
+const PACKAGE_NAME_RE = /package:\s*name='([^']+)'/;
+
+/**
+ * Extract `package: name='X'` from an aapt/aapt2 badging dump.
+ *
+ * @param {string} badgingStdout
+ * @returns {string|null}
+ */
+function parsePackageNameFromBadging(badgingStdout) {
+  if (typeof badgingStdout !== 'string') return null;
+  const match = badgingStdout.match(PACKAGE_NAME_RE);
+  return match ? match[1] : null;
+}
 
 /**
  * Extract `versionName='X'` from an aapt/aapt2 badging dump.
@@ -145,6 +158,16 @@ function validateApkVersion(apkPath, expectedVersion, opts = {}) {
   }
 
   const actualVersion = parseVersionFromBadging(output);
+  const actualPackage = parsePackageNameFromBadging(output);
+
+  if (opts.expectedPackage && actualPackage && actualPackage !== opts.expectedPackage) {
+    return {
+      valid: false,
+      actualVersion: actualVersion || 'unknown',
+      actualPackage,
+      error: `package mismatch: got ${actualPackage}, wanted ${opts.expectedPackage}`,
+    };
+  }
 
   if (!actualVersion) {
     return {
@@ -167,5 +190,6 @@ function validateApkVersion(apkPath, expectedVersion, opts = {}) {
 
 module.exports = {
   parseVersionFromBadging,
+  parsePackageNameFromBadging,
   validateApkVersion,
 };

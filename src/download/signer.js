@@ -278,7 +278,71 @@ function expectSigner(signers, appId, label, certs) {
   return { ...verdict, matched: verdict.got.find((d) => verdict.known.includes(d)) };
 }
 
+/**
+ * Extract lower-cased SHA-256 signing certificate digests advertised for
+ * `appId` in an upstream `patches-list.json` object, if present.
+ *
+ * @param {object|null} patchList
+ * @param {string} appId
+ * @returns {string[]}
+ */
+function upstreamSignatures(patchList, appId) {
+  const patches = Array.isArray(patchList?.patches) ? patchList.patches : [];
+  const digests = new Set();
+  for (const patch of patches) {
+    const pkgs = Array.isArray(patch?.compatiblePackages) ? patch.compatiblePackages : [];
+    for (const pkg of pkgs) {
+      if (pkg?.packageName !== appId) continue;
+      const sigs = Array.isArray(pkg?.signatures) ? pkg.signatures : [];
+      for (const s of sigs) {
+        const clean = String(s || '').trim().toLowerCase();
+        if (/^[0-9a-f]{64}$/.test(clean)) digests.add(clean);
+      }
+    }
+  }
+  return [...digests];
+}
+
+/**
+ * Evaluate unpinned APK certificate digests against upstream `patches-list.json`
+ * signatures (Tier 1) and/or a second independent source's digests (Tier 2).
+ *
+ * Returns `{ trusted: boolean, tier: 'upstream'|'quorum'|'unverified', reason: string }`.
+ *
+ * @param {string[]} gotDigests
+ * @param {object} [opts={}]
+ * @param {string[]} [opts.upstreamDigests=[]]
+ * @param {string[]} [opts.quorumDigests=[]]
+ * @returns {{ trusted: boolean, tier: 'upstream'|'quorum'|'unverified', reason: string }}
+ */
+function judgeUnpinnedSigner(gotDigests, { upstreamDigests = [], quorumDigests = [] } = {}) {
+  const got = (Array.isArray(gotDigests) ? gotDigests : []).map((d) => String(d).toLowerCase());
+  const up = (Array.isArray(upstreamDigests) ? upstreamDigests : []).map((d) => String(d).toLowerCase());
+  const quorum = (Array.isArray(quorumDigests) ? quorumDigests : []).map((d) => String(d).toLowerCase());
+
+  if (up.length > 0) {
+    const matched = got.some((d) => up.includes(d));
+    return matched
+      ? { trusted: true, tier: 'upstream', reason: 'matched upstream patches-list.json signature' }
+      : { trusted: false, tier: 'upstream', reason: `signature mismatch vs upstream patches-list.json (got ${got.join(', ') || 'none'})` };
+  }
+
+  if (quorum.length > 0) {
+    const matched = got.some((d) => quorum.includes(d));
+    return matched
+      ? { trusted: true, tier: 'quorum', reason: 'matched second independent APK source' }
+      : { trusted: false, tier: 'quorum', reason: `cross-source signature mismatch (got ${got.join(', ') || 'none'} vs ${quorum.join(', ')})` };
+  }
+
+  return {
+    trusted: false,
+    tier: 'unverified',
+    reason: 'no upstream signatures[] and no second independent source available; pin manually in apk-signers.json',
+  };
+}
+
 module.exports = {
   parseSignerOutput, findApksignerJar, judge, baseEntry, bundleApks, readSigners, checkSigner,
+  upstreamSignatures, judgeUnpinnedSigner,
   UnsignedApkError, SIGNERS_FILE, HELPER,
 };
