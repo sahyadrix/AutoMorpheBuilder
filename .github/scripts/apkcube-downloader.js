@@ -331,8 +331,42 @@ function findVersionDownloadUrl(html, version) {
 }
 
 /**
+ * Return true when `candidate` is a real APK/XAPK/APKM/APKS download URL.
+ * Accepts direct archive paths (`.apk`/`.xapk`/`.apkm`/`.apks`) as well as
+ * signed APKCube CDN links (`files.apkcf.com/f/...` whose extension lives in
+ * the `d=` attachment filename query parameter), while rejecting non-archive
+ * assets such as `https://icons.apkcube.com/...`.
+ *
+ * @param {string} candidate
+ * @returns {boolean}
+ */
+function isArchiveDownloadUrl(candidate) {
+  if (!candidate || typeof candidate !== 'string') return false;
+  try {
+    const u = new URL(candidate);
+    if (!/^https?:$/i.test(u.protocol)) return false;
+    if (/^icons\./i.test(u.hostname)) return false;
+    if (/\.(?:xapk|apkm|apks|apk)$/i.test(u.pathname)) return true;
+
+    const host = u.hostname.toLowerCase();
+    const isApkcfCdn = (host === 'files.apkcf.com' || host.endsWith('.apkcf.com'))
+      && /^\/f\/[A-Za-z0-9_-]{8,}/.test(u.pathname);
+    if (isApkcfCdn) return true;
+
+    const disposition = u.searchParams.get('d') || '';
+    if (disposition && /\.(?:xapk|apkm|apks|apk)(?:["';\s]|$)/i.test(disposition)) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Extract the final direct archive download URL from an APKCube version page.
- * Handles plain anchors, `data-url`/`data-href`/`data-download-url` attributes,
+ * Handles plain anchors, `files.apkcf.com/f/...` signed CDN links,
+ * `data-url`/`data-href`/`data-download-url` attributes,
  * `<meta http-equiv="refresh">`, and inline script/JSON archive URLs.
  *
  * @param {string} html
@@ -342,41 +376,53 @@ function extractFinalDownloadUrl(html) {
   const raw = String(html || '');
   const $p = htmlParser.load(raw);
 
-  // 1. Plain anchor links pointing directly to an archive or marked `download`.
-  const directAnchor =
-    $p('a[href*=".xapk"], a[href*=".apk"], a[href*=".apkm"], a[href*=".apks"]').first().attr('href') ||
-    $p('a[download][href]').first().attr('href') ||
-    '';
-  if (directAnchor.trim()) return toAbsoluteUrl(directAnchor.trim());
+  // 1. Plain anchor links pointing to an archive or signed APKCube CDN link.
+  let anchorHit = '';
+  $p('a[href*="files.apkcf.com/"], a[href*=".xapk"], a[href*=".apk"], a[href*=".apkm"], a[href*=".apks"], a[download][href]').each((_, el) => {
+    if (anchorHit) return;
+    const href = String($p(el).attr('href') || '').trim();
+    const abs = toAbsoluteUrl(href);
+    if (isArchiveDownloadUrl(abs)) anchorHit = abs;
+  });
+  if (anchorHit) return anchorHit;
 
   // 2. Data attributes on download buttons/containers.
-  const dataAttr =
-    $p('[data-download-url], [data-url], [data-href]').filter((_, el) => {
-      const val = String($p(el).attr('data-download-url') || $p(el).attr('data-url') || $p(el).attr('data-href') || '');
-      return /\.(apk|xapk|apkm|apks)(\?|$)/i.test(val) || /^https?:\/\//i.test(val);
-    }).first();
-  if (dataAttr.length) {
-    const val = String(dataAttr.attr('data-download-url') || dataAttr.attr('data-url') || dataAttr.attr('data-href') || '').trim();
-    if (val) return toAbsoluteUrl(val);
-  }
+  let dataHit = '';
+  $p('[data-download-url], [data-url], [data-href]').each((_, el) => {
+    if (dataHit) return;
+    const val = String(
+      $p(el).attr('data-download-url') ||
+      $p(el).attr('data-url') ||
+      $p(el).attr('data-href') ||
+      '',
+    ).trim();
+    const abs = toAbsoluteUrl(val);
+    if (isArchiveDownloadUrl(abs)) dataHit = abs;
+  });
+  if (dataHit) return dataHit;
 
   // 3. <meta http-equiv="refresh" content="0;url=...">
   const metaContent = String($p('meta[http-equiv="refresh" i]').attr('content') || '');
   const metaMatch = metaContent.match(/url\s*=\s*['"]?([^'">\s]+)/i);
-  if (metaMatch && metaMatch[1]) return toAbsoluteUrl(metaMatch[1].trim());
+  if (metaMatch && metaMatch[1]) {
+    const abs = toAbsoluteUrl(metaMatch[1].trim());
+    if (isArchiveDownloadUrl(abs)) return abs;
+  }
 
-  // 4. Inline script/JSON URL ending in an archive extension (unescape JSON slashes first).
-  // Require a path/URL boundary after the extension so hostnames like `https://icons.apkcube.com/...`
-  // never falsely match `https://icons.apk`.
+  // 4. Inline script/JSON URLs: check signed CDN links (`files.apkcf.com/f/...`)
+  //    and archive extensions with strict URL boundaries so hostnames like
+  //    `https://icons.apkcube.com/...` never falsely match `https://icons.apk`.
   const unescaped = raw.replace(/\\\//g, '/');
+  const cdnRegex = /https?:\/\/(?:[a-z0-9-]+\.)?apkcf\.com\/f\/[^"'\s<>\\)]+/gi;
+  let cdnMatch;
+  while ((cdnMatch = cdnRegex.exec(unescaped)) !== null) {
+    if (isArchiveDownloadUrl(cdnMatch[0])) return cdnMatch[0];
+  }
+
   const scriptRegex = /https?:\/\/[^"'\s<>\\)]+?\.(?:xapk|apkm|apks|apk)(?:\?[^"'\s<>\\),]*)?(?=$|["'\s<>\\),])/gi;
   let scriptMatch;
   while ((scriptMatch = scriptRegex.exec(unescaped)) !== null) {
-    const candidate = scriptMatch[0];
-    try {
-      const u = new URL(candidate);
-      if (/\.(?:xapk|apkm|apks|apk)$/i.test(u.pathname)) return candidate;
-    } catch { /* skip malformed candidate */ }
+    if (isArchiveDownloadUrl(scriptMatch[0])) return scriptMatch[0];
   }
 
   return '';
@@ -453,6 +499,25 @@ async function resolveApkcubeUrl(packageId, version) {
   const pageHtml = await fetchHtml(downloadUrl);
   const finalUrl = extractFinalDownloadUrl(pageHtml);
   if (!finalUrl) {
+    // Log safe anchor host/path hints (never query tokens) to speed up debugging layout shifts.
+    try {
+      const $dbg = htmlParser.load(pageHtml);
+      const hints = [];
+      $dbg('a[href]').each((_, el) => {
+        if (hints.length >= 5) return;
+        const h = String($dbg(el).attr('href') || '').trim();
+        if (!/^https?:\/\//i.test(h)) return;
+        try {
+          const u = new URL(h);
+          if (u.origin !== APKCUBE_ORIGIN && !/^icons\./i.test(u.hostname)) {
+            hints.push(`${u.origin}${u.pathname}`);
+          }
+        } catch { /* skip */ }
+      });
+      if (hints.length) {
+        console.error(`[apkcube] External link hints on ${downloadUrl}: ${hints.join(', ')}`);
+      }
+    } catch { /* best-effort diagnostics */ }
     throw new Error(`[apkcube] Download link not found on ${downloadUrl}`);
   }
 
@@ -484,6 +549,7 @@ if (require.main === module) {
 module.exports = {
   getApkcubeUrl,
   buildAppBaseUrl,
+  isArchiveDownloadUrl,
   parseSearchBaseUrl,
   findVersionDownloadUrl,
   extractFinalDownloadUrl,

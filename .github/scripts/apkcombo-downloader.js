@@ -414,19 +414,38 @@ async function resolveApkcomboUrl(packageId, version) {
   const pageHtml = await fetchHtml(downloadPageUrl);
   const $p = htmlParser.load(pageHtml);
 
-  const rawFinalHref =
-    $p('a.variant[href*="/r2?"]').first().attr('href') ||
-    $p('a[href*="/r2?"]').first().attr('href') ||
-    $p('a[href*=".apk"], a[href*=".xapk"]').first().attr('href') ||
-    '';
+  const candidateHrefs = [];
+  $p('a.variant[href*="/r2?"], a[href*="/r2?"], a[href*=".apk"], a[href*=".xapk"]').each((_, el) => {
+    const href = String($p(el).attr('href') || '').trim();
+    if (href) candidateHrefs.push(toAbsoluteUrl(href));
+  });
 
-  const finalUrl = toAbsoluteUrl(rawFinalHref.trim());
+  const finalUrl = candidateHrefs.find(isValidApkcomboDownloadUrl) || '';
   if (!finalUrl) {
     throw new Error(`[apkcombo] Download link not found on ${downloadPageUrl}`);
   }
 
   console.error(`[apkcombo] Resolved URL: ${finalUrl}`);
   return { url: finalUrl, source: 'apkcombo' };
+}
+
+/**
+ * Return true when `url` is a real APKCombo app download URL rather than the
+ * generic APKCombo Installer stub (`/apkcombo-installer/get/...`).
+ *
+ * @param {string} url
+ * @returns {boolean}
+ */
+function isValidApkcomboDownloadUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  try {
+    const parsed = new URL(url);
+    if (!/^https?:$/i.test(parsed.protocol)) return false;
+    if (/\/apkcombo-installer\//i.test(parsed.pathname)) return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -453,6 +472,7 @@ if (require.main === module) {
 module.exports = {
   getApkcomboUrl,
   buildAppBaseUrl,
+  isValidApkcomboDownloadUrl,
   parseSearchBaseUrl,
   discoverApkcomboUrl,
   resolveApkcomboUrl,

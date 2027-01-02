@@ -290,22 +290,72 @@ async function resolveUptodownUrl(packageId, version) {
   const pageHtml = await fetchHtml(versionPageUrl);
   const $p = htmlParser.load(pageHtml);
 
-  const dataUrl = $p('#detail-download-button').attr('data-url')
-    || $p('button[data-url]').first().attr('data-url');
-  if (!dataUrl) {
+  const finalUrl = extractUptodownDownloadUrl($p);
+  if (!finalUrl) {
     throw new Error(`Download token/URL not found on Uptodown page ${versionPageUrl}`);
   }
 
-  const finalUrl = dataUrl.startsWith('http')
-    ? dataUrl
-    : `https://dw.uptodown.net/dwn/${dataUrl}`;
   console.error(`[uptodown] Resolved URL: ${finalUrl}`);
   return { url: finalUrl, source: 'uptodown' };
+}
+
+/**
+ * Return true when a `data-url` token looks like a real Uptodown download
+ * token (not a generic navigation segment such as `apps`, `games`, or `android`).
+ *
+ * @param {string} dataUrl
+ * @returns {boolean}
+ */
+function isValidUptodownDownloadToken(dataUrl) {
+  const token = String(dataUrl || '').trim();
+  if (!token) return false;
+  if (/^https?:\/\//i.test(token)) {
+    try {
+      const parsed = new URL(token);
+      // Reject truncated `dw.uptodown.net/dwn/apps`-style placeholders.
+      if (/^dw\.uptodown\.net$/i.test(parsed.hostname)) {
+        const seg = parsed.pathname.replace(/^\/dwn\/?/i, '').replace(/\/+$/, '');
+        return seg.length >= 8 && !/^(apps|games|android)$/i.test(seg);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const clean = token.replace(/^\/+/, '').replace(/\/+$/, '');
+  return clean.length >= 8 && !/^(apps|games|android)$/i.test(clean);
+}
+
+/**
+ * Extract a validated direct download URL from an Uptodown version detail DOM.
+ *
+ * @param {Function} $p Cheerio-like parser instance.
+ * @returns {string}
+ */
+function extractUptodownDownloadUrl($p) {
+  const candidates = [];
+  const primary = $p('#detail-download-button').attr('data-url');
+  if (primary) candidates.push(primary);
+  $p('button[data-url]').each((_, el) => {
+    const val = $p(el).attr('data-url');
+    if (val) candidates.push(val);
+  });
+
+  for (const dataUrl of candidates) {
+    if (!isValidUptodownDownloadToken(dataUrl)) continue;
+    const trimmed = String(dataUrl).trim();
+    return /^https?:\/\//i.test(trimmed)
+      ? trimmed
+      : `https://dw.uptodown.net/dwn/${trimmed.replace(/^\/+/, '')}`;
+  }
+  return '';
 }
 
 module.exports = {
   getUptodownUrl,
   buildSearchUrl,
+  isValidUptodownDownloadToken,
+  extractUptodownDownloadUrl,
   discoverUptodownUrl,
   parseSearchBaseUrl,
   resolveUptodownUrl,

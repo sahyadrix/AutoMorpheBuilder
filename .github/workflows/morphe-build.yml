@@ -800,15 +800,19 @@ jobs:
           merge-multiple: true
 
       - name: List downloaded APKs
+        id: apks
         run: |
           if [ -d apks ]; then
             ls -la apks/
+            echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "No APKs to publish (all build jobs failed)."
+            echo "present=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Publish per-app releases
         id: publish
+        if: steps.apks.outputs.present == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           APKS_DIR: apks

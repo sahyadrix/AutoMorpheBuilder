@@ -1312,7 +1312,10 @@ async function downloadWithApkeep(packageId, version, outputDir, opts = {}) {
           validateDownloadedApkAbi(apkPath, preferredArchForApkeep);
         } catch (abiErr) {
           try { fs.unlinkSync(apkPath); } catch { /* best-effort */ }
-          if (abiErr && abiErr.code === ABI_MISMATCH) abiMismatchError = abiErr;
+          if (abiErr && abiErr.code === ABI_MISMATCH) {
+            abiErr.fileSize = stats.size;
+            abiMismatchError = abiErr;
+          }
           throw abiErr;
         }
 
@@ -1651,6 +1654,23 @@ async function tryOtherApkpureVariants(packageId, version, outputDir, tried, opt
     console.error(`[apkpure-variants] Could not list other variants: ${e.message}`);
     return null;
   }
+  const skipSizes = opts.skipSizes instanceof Set ? opts.skipSizes : new Set();
+  if (skipSizes.size > 0) {
+    urls = urls.filter((u) => {
+      try {
+        const c = new URL(u).searchParams.get('c') || '';
+        const parts = c.split('|');
+        if (parts.length < 3) return true;
+        const inner = new URLSearchParams(Buffer.from(parts[2], 'base64').toString('utf8'));
+        const size = Number(inner.get('s') || '0');
+        if (size > 0 && skipSizes.has(size)) {
+          console.error(`[apkpure-variants] Skipping duplicate-size variant (${size} bytes) already rejected by apkeep`);
+          return false;
+        }
+      } catch { /* keep candidate if metadata cannot be parsed */ }
+      return true;
+    });
+  }
   console.error(`[apkpure-variants] ${urls.length} other variant(s) of ${packageId}@${version} to try`);
   for (const url of urls) {
     if (deadline.expired()) break;
@@ -1949,12 +1969,13 @@ async function download(packageId, version, outputDir, opts = {}) {
         lastError = e;
         if (e.code === ABI_MISMATCH && !triedApkpureVariants) {
           triedApkpureVariants = true;
+          const skipSizes = e.fileSize > 0 ? new Set([e.fileSize]) : new Set();
           const other = await tryOtherApkpureVariants(
             packageId,
             version,
             outputDir,
             [...rejectedUrls],
-            opts,
+            { ...opts, skipSizes },
             acceptMinSdk,
             remainingMs(),
           );

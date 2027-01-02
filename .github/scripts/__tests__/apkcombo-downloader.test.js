@@ -28,6 +28,7 @@ const { isChallenge, fetchFromSolverHtml } = require('../cf_get');
 const {
   getApkcomboUrl,
   buildAppBaseUrl,
+  isValidApkcomboDownloadUrl,
   parseSearchBaseUrl,
   discoverApkcomboUrl,
   resolveApkcomboUrl,
@@ -278,6 +279,13 @@ describe('apkcombo-downloader', () => {
     expect(fetchFromSolverHtml).not.toHaveBeenCalled();
     expect(global.fetch.mock.calls[0][0]).toBe(`${staleOverride}/old-versions/`);
     expect(global.fetch.mock.calls[2][0]).toBe(`${TEST_BASE_URL}/old-versions/`);
+  });
+
+  test('isValidApkcomboDownloadUrl rejects apkcombo-installer stub links', () => {
+    expect(isValidApkcomboDownloadUrl('https://apkcombo.com/apkcombo-installer/get/com.google.android.apps.magazines.apk')).toBe(false);
+    expect(isValidApkcomboDownloadUrl('https://apkcombo.com/r2?u=real-download')).toBe(true);
+    expect(isValidApkcomboDownloadUrl('https://cdn.example/app.apk')).toBe(true);
+    expect(isValidApkcomboDownloadUrl('not-a-url')).toBe(false);
   });
 });
 

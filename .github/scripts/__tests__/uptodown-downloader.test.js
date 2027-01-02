@@ -29,6 +29,7 @@ const { isChallenge, fetchFromSolverHtml } = require('../cf_get');
 const {
   getUptodownUrl,
   buildSearchUrl,
+  isValidUptodownDownloadToken,
   parseSearchBaseUrl,
   discoverUptodownUrl,
   resolveUptodownUrl,
@@ -180,6 +181,14 @@ describe('uptodown-downloader', () => {
   test('buildSearchUrl uses ?query= parameter', () => {
     expect(buildSearchUrl('com.example.app'))
       .toBe('https://en.uptodown.com/android/search?query=com.example.app');
+  });
+
+  test('isValidUptodownDownloadToken rejects truncated apps/games placeholders', () => {
+    expect(isValidUptodownDownloadToken('apps')).toBe(false);
+    expect(isValidUptodownDownloadToken('games')).toBe(false);
+    expect(isValidUptodownDownloadToken('https://dw.uptodown.net/dwn/apps')).toBe(false);
+    expect(isValidUptodownDownloadToken('abc123token')).toBe(true);
+    expect(isValidUptodownDownloadToken('https://dw.uptodown.net/dwn/validtoken123')).toBe(true);
   });
 
   test('discoverUptodownUrl searches by packageId and falls back to app name', async () => {

@@ -74,8 +74,16 @@ describe('apkcube-downloader', () => {
       .toBe('https://cdn.example/meta.apk');
     expect(extractFinalDownloadUrl('<script>const u = "https:\\/\\/cdn.example\\/pkg.apks?sig=abc";</script>'))
       .toBe('https://cdn.example/pkg.apks?sig=abc');
+    // Must accept signed files.apkcf.com/f/... CDN URLs whose extension is in `d=` query param.
+    const apkcfUrl = 'https://files.apkcf.com/f/uGvIl1tpz-jmtAVueGehqZsOS7kOgQBNNE2ddjtS9YvtEKN_CN099Q?e=1798904058&d=attachment%3B+filename%3D%22NotiAlarm-Smart-Alert-Filter_1.3.56_apkcube.apks%22&t=application%2Foctet-stream';
+    expect(extractFinalDownloadUrl(`<a href="${apkcfUrl.replace(/&/g, '&amp;')}">Download</a>`))
+      .toBe(apkcfUrl);
+    expect(extractFinalDownloadUrl(`<script>window.dl = "${apkcfUrl.replace(/\//g, '\\/')}";</script>`))
+      .toBe(apkcfUrl);
     // Must not falsely match hostname prefixes like `https://icons.apk` from `icons.apkcube.com`.
     expect(extractFinalDownloadUrl('<script>const icon = "https://icons.apkcube.com/app.png";</script>'))
+      .toBe('');
+    expect(extractFinalDownloadUrl('<a href="https://icons.apkcube.com/app.apk">Icon</a>'))
       .toBe('');
     expect(extractFinalDownloadUrl('<html><body>No link</body></html>')).toBe('');
   });
