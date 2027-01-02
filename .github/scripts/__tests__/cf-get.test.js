@@ -94,6 +94,13 @@ describe('cf_get', () => {
     expect(isChallenge(200, '<html><body><h1>App Versions</h1></body></html>', {})).toBe(false);
   });
 
+  test('isChallenge does not reject large 200 OK pages with embedded Turnstile scripts', () => {
+    const padding = 'x'.repeat(60_000);
+    const html = `<html><head><title>Download NotiAlarm</title></head><body><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script>${padding}</body></html>`;
+    expect(isChallenge(200, html, {})).toBe(false);
+    expect(isChallenge(200, '<html><head><title>Just a moment...</title></head><body>' + padding + '</body></html>', {})).toBe(true);
+  });
+
   // -------------------------------------------------------------------------
   // CookieJar & HttpSession Attribute Parsing
   // -------------------------------------------------------------------------

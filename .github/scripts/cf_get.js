@@ -271,7 +271,18 @@ function isChallenge(statusCode, text = '', headers = null) {
   if (headers && typeof headers.get === 'function' && headers.get('cf-mitigated')) {
     return true;
   }
-  const lower = String(text || '').toLowerCase();
+  const raw = String(text || '');
+  const lower = raw.toLowerCase();
+  const titleMatch = lower.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = titleMatch ? titleMatch[1] : '';
+  if (title.includes('just a moment') || title.includes('attention required')) {
+    return true;
+  }
+  // Real full HTTP 200 pages (e.g. APKCube download pages) can embed a
+  // Turnstile widget/script; only match loose phrases on compact pages.
+  if (statusCode === 200 && raw.length >= 50_000) {
+    return false;
+  }
   return CHALLENGE_PHRASES.some((phrase) => lower.includes(phrase));
 }
 
