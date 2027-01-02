@@ -26,6 +26,7 @@ const {
   fetchFromSolverHtml,
   getImpersonateTargets,
 } = require('./cf_get');
+const { recordDiscoveredOverride } = require('./pipeline/apply-source-overrides');
 
 // ---------------------------------------------------------------------------
 // 1. Constants & Config Lookup
@@ -330,6 +331,7 @@ async function discoverApkcomboUrl(packageId, appName = getAppName(packageId), o
       const found = parseSearchBaseUrl(html, packageId, { ...opts, query });
       if (found) {
         console.error(`[apkcombo] Discovered base URL for ${packageId}: ${found}`);
+        recordDiscoveredOverride(process.env.APK_BUILD_ID || packageId, 'apkcombo_url', found);
         return found;
       }
     } catch (err) {

@@ -27,6 +27,7 @@ const {
   fetchFromSolverHtml,
   getImpersonateTargets,
 } = require('./cf_get');
+const { recordDiscoveredOverride } = require('./pipeline/apply-source-overrides');
 
 // ---------------------------------------------------------------------------
 // 1. Constants & Config Lookup
@@ -257,7 +258,10 @@ async function discoverApkcubeUrl(packageId, appName, opts = {}) {
     try {
       const html = await fetchHtml(searchUrl);
       const found = parseSearchBaseUrl(html, q, opts);
-      if (found) return found;
+      if (found) {
+        recordDiscoveredOverride(process.env.APK_BUILD_ID || packageId, 'apkcube_url', found);
+        return found;
+      }
     } catch {
       // Continue to next discovery query.
     }

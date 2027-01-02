@@ -257,7 +257,7 @@ jobs:
           APKMIRROR_COOKIE_FILE: ${{ runner.temp }}/apkmirror_cookies.txt
           SKIP_LIST: ${{ steps.filter.outputs.skip-list }}
           ANDROID_HOME: /tmp/android-sdk
-          ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION }}
+          ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION || env.ANDROID_BUILD_TOOLS_VERSION }}
           # Fail fast at 90s so one slow APK never stalls Wave 1.
           # Hybrid dynamic cap: pre-download min(N, 18) apps with concurrency=8;
           # apps 19..N download in their own build runners with fresh IPs.
@@ -547,7 +547,16 @@ jobs:
           MANUAL_URL: ${{ steps.targetver_prep.outputs.url }}
           RUNNER_TEMP: ${{ runner.temp }}
           KEEP_LOCALES: ${{ vars.KEEP_LOCALES || 'en' }}
+          SOURCE_OVERRIDE_FILE: out-overrides/${{ matrix.appId }}.json
         run: node "$GITHUB_WORKSPACE/.github/scripts/download-supported-apk.js"
+
+      - name: Upload discovered source URL snippet
+        if: hashFiles('out-overrides/*.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: source-override-${{ matrix.appId }}
+          path: out-overrides/*.json
+          retention-days: 1
 
       # Trust-On-First-Use (TOFU): if this app's package has no pinned SHA-256 yet in
       # apk-signers.json, extract it and upload a snippet for create-release to commit.
@@ -558,7 +567,7 @@ jobs:
           APK: ${{ steps.getapk.outputs.apk }}
           APK_VERSION: ${{ steps.getapk.outputs.version }}
           ANDROID_HOME: /tmp/android-sdk
-          ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION }}
+          ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION || env.ANDROID_BUILD_TOOLS_VERSION }}
         run: |
           SIGNERS_FILE=".github/scripts/apk-signers.json"
           # Resolve virtual build IDs (e.g. sbrowserx) to their real Android source_package
@@ -644,7 +653,7 @@ jobs:
           APKS_DIR: ${{ env.APKS_DIR }}
           RUNNER_TEMP: ${{ runner.temp }}
           ANDROID_HOME: /tmp/android-sdk
-          ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION }}
+          ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION || env.ANDROID_BUILD_TOOLS_VERSION }}
           EXTRA_PATCH_TAGS: ${{ toJSON(matrix.extraTags) }}
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
         run: bash .github/scripts/pipeline/patch_apk.sh
@@ -674,7 +683,7 @@ jobs:
           RUNNER_TEMP: ${{ runner.temp }}
           KEEP_LOCALES: ${{ vars.KEEP_LOCALES || 'en' }}
           ANDROID_HOME: /tmp/android-sdk
-          ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION }}
+          ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION || env.ANDROID_BUILD_TOOLS_VERSION }}
           EXTRA_PATCH_TAGS: ${{ toJSON(matrix.extraTags) }}
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
         run: bash .github/scripts/pipeline/retry_fresh_original.sh
@@ -769,7 +778,7 @@ jobs:
         env:
           APKS_DIR: ${{ env.OUT_DIR }}
           ANDROID_HOME: /tmp/android-sdk
-          ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION }}
+          ANDROID_BUILD_TOOLS_VERSION: ${{ steps.aapt.outputs.ANDROID_BUILD_TOOLS_VERSION || env.ANDROID_BUILD_TOOLS_VERSION }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}

@@ -1,7 +1,15 @@
 'use strict';
 
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { verifyUnpinnedSigner } = require('../pipeline/verify-unpinned-signer');
-const { isValidOverride, mergeSourceOverrides } = require('../pipeline/apply-source-overrides');
+const {
+  isValidOverride,
+  mergeSourceOverrides,
+  recordDiscoveredOverride,
+  readJsonOrNull,
+} = require('../pipeline/apply-source-overrides');
 
 describe('verify-unpinned-signer', () => {
   const shaA = 'a'.repeat(64);
@@ -64,5 +72,20 @@ describe('apply-source-overrides', () => {
     const cfg = { auto_update_urls: false, patch_repos: { 'com.example.app': {} } };
     const res = mergeSourceOverrides(cfg, [{ 'com.example.app': { apkcube_url: 'https://apkcube.com/a' } }]);
     expect(res).toEqual({ updated: false, applied: [] });
+  });
+
+  test('recordDiscoveredOverride writes valid snippets atomically and ignores invalid values', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'src-ov-'));
+    const file = path.join(dir, 'snippet.json');
+    try {
+      expect(recordDiscoveredOverride('com.example.app', 'uptodown_url', 'http://bad', file)).toBe(false);
+      expect(recordDiscoveredOverride('com.example.app', 'apkcube_url', 'https://apkcube.com/com.example.app', file)).toBe(true);
+      expect(readJsonOrNull(file)).toEqual({
+        'com.example.app': { apkcube_url: 'https://apkcube.com/com.example.app' },
+      });
+      expect(readJsonOrNull(path.join(dir, 'missing.json'))).toBeNull();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

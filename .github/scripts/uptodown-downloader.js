@@ -21,6 +21,7 @@ const {
   fetchFromSolverHtml,
   getImpersonateTargets,
 } = require('./cf_get');
+const { recordDiscoveredOverride } = require('./pipeline/apply-source-overrides');
 
 // ---------------------------------------------------------------------------
 // 1. Constants & Config Lookup
@@ -205,6 +206,7 @@ async function discoverUptodownUrl(packageId, appName = getAppName(packageId)) {
       const found = parseSearchBaseUrl(html, packageId, query);
       if (found) {
         console.error(`[uptodown] Discovered base URL for ${packageId}: ${found}`);
+        recordDiscoveredOverride(process.env.APK_BUILD_ID || packageId, 'uptodown_url', found);
         return found;
       }
     } catch (err) {
