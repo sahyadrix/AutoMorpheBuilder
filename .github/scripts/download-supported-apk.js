@@ -30,6 +30,8 @@ const {
 const { validateApkBoundary, validateArchiveSafe } = require('../../src/apk/validate-boundary');
 const { validateDownloadedApkAbi } = require('./apk-abi-validator');
 const { checkSigner, UnsignedApkError } = require('../../src/download/signer');
+const { writeVerifiedSignerSnippet } = require('./pipeline/capture-unpinned-signer');
+const { readPatchList } = require('./pipeline/verify-unpinned-signer');
 const { apkeditorMergeArgs, parseKeepLocales, findUnusedLocaleSplits } = require('../../src/download/merge-args');
 const minSdkLib = require('../../src/download/min-sdk');
 
@@ -544,16 +546,35 @@ if (
 //     bundle it came from is checked and merged again. Only an unsigned
 //     file gets that second chance; a wrong signer always fails.
 try {
+  let signerVerdict;
   try {
-    checkSigner(apkCandidate, SOURCE_PACKAGE, { version: effectiveTargetVersion });
+    signerVerdict = checkSigner(apkCandidate, SOURCE_PACKAGE, { version: effectiveTargetVersion });
   } catch (error) {
     const bundle = findBundleInDir(APKS_DIR);
     if (!(error instanceof UnsignedApkError) || path.basename(apkCandidate) !== `${APP_ID}.apk` || !bundle) throw error;
     console.log(`${path.basename(apkCandidate)} is an earlier merge (unsigned); checking the bundle and merging it again.`);
-    checkSigner(bundle, SOURCE_PACKAGE, { version: effectiveTargetVersion });
+    signerVerdict = checkSigner(bundle, SOURCE_PACKAGE, { version: effectiveTargetVersion });
     // Patch only what was checked: drop the cached merge and merge the bundle again below.
     fs.unlinkSync(apkCandidate);
     apkCandidate = bundle;
+  }
+  // For unpinned apps, capture the verified developer signer RIGHT HERE while
+  // the original APK / bundle is still intact — APKEditor merging invalidates
+  // the original v2/v3 CHUNKED_SHA256 signature.
+  if (signerVerdict && signerVerdict.skipped && signerVerdict.entry) {
+    const cap = writeVerifiedSignerSnippet({
+      pkgId: SOURCE_PACKAGE,
+      entry: signerVerdict.entry,
+      patchList: readPatchList(TOOLS_DIR),
+      outDir: process.env.OUT_SIGNERS_DIR || 'out-signers',
+    });
+    if (cap.status === 'mismatch') {
+      throw new Error(cap.message);
+    }
+    if (cap.status === 'captured') {
+      console.log(`::notice::${cap.verifyMessage}`);
+      console.log(`::notice::Captured pre-merge signer for ${cap.pkgId} (${cap.sha256})`);
+    }
   }
 } catch (error) {
   console.error(`::error::Signature check failed: ${error.message}`);

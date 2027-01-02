@@ -274,6 +274,63 @@ async function discoverApkcubeUrl(packageId, appName, opts = {}) {
 // ---------------------------------------------------------------------------
 
 /**
+ * Extract a version-page or direct archive download link matching `version`
+ * from an APKCube app page or `/old-versions` listing HTML.
+ *
+ * Matches:
+ *   1. Direct archive links (`.apk`/`.xapk`/`.apkm`/`.apks`) or `/download/` links
+ *      whose text or href contains the exact version token.
+ *   2. APKCube `/old-versions` links (e.g. `/<slug>/<pkg>/<ver>`, `/version/...`)
+ *      where the anchor itself or its enclosing row contains the exact version.
+ *
+ * @param {string} html
+ * @param {string} version
+ * @returns {string}
+ */
+function findVersionDownloadUrl(html, version) {
+  const escapedVersion = String(version).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const versionRegex = new RegExp(`(?:^|[^0-9.])v?${escapedVersion}(?:$|[^0-9.])`);
+  const $ = htmlParser.load(String(html || ''));
+
+  let directHit = '';
+  let rowPageHit = '';
+
+  $('a[href]').each((_, el) => {
+    const href = String($(el).attr('href') || '').trim();
+    if (!href || href.startsWith('#') || /^javascript:/i.test(href)) return;
+    const label = $(el).text().replace(/\s+/g, ' ').trim();
+    const absUrl = toAbsoluteUrl(href);
+
+    let parsed;
+    try { parsed = new URL(absUrl); } catch { return; }
+    const pathLower = parsed.pathname.toLowerCase();
+    if (IGNORED_APKCUBE_SLUGS.has(pathLower.split('/').filter(Boolean)[0] || '')) return;
+    if (/\/old-versions\/?$/.test(pathLower)) return;
+
+    const isDirect = /\.(apk|xapk|apkm|apks)(\?|$)/i.test(href) || /\/download(\/|\?|$)/i.test(href);
+    const isVersionPage = /\/versions?\//i.test(pathLower)
+      || versionRegex.test(pathLower)
+      || parsed.searchParams.has('version')
+      || parsed.searchParams.has('versionCode');
+
+    if (!directHit && isDirect && (versionRegex.test(label) || versionRegex.test(href))) {
+      directHit = absUrl;
+      return;
+    }
+
+    if (!rowPageHit && (isDirect || isVersionPage)) {
+      const rowText = $(el).closest('tr, li, article, [class*="version"], [class*="row"], [class*="card"], div')
+        .first().text().replace(/\s+/g, ' ').trim();
+      if (versionRegex.test(label) || versionRegex.test(href) || (rowText.length < 240 && versionRegex.test(rowText))) {
+        rowPageHit = absUrl;
+      }
+    }
+  });
+
+  return directHit || rowPageHit;
+}
+
+/**
  * Resolve a direct APKCube download URL for the exact `version` of `packageId`.
  *
  * @param {string} packageId
@@ -317,34 +374,13 @@ async function resolveApkcubeUrl(packageId, version) {
   }
 
   // Step 2: Check for the requested version on the app page (or its old-versions page).
-  const escapedVersion = String(version).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const versionRegex = new RegExp(`(?:^|[^0-9.])v?${escapedVersion}(?:$|[^0-9.])`);
-
-  const findDownloadLink = (html) => {
-    const $ = htmlParser.load(html);
-    let downloadHref = '';
-    $('a[href]').each((_, el) => {
-      if (downloadHref) return;
-      const href = String($(el).attr('href') || '').trim();
-      const label = $(el).text().replace(/\s+/g, ' ').trim();
-      if (!href) return;
-      const directBinary = /\.(apk|xapk|apkm|apks)(\?|$)/i.test(href) || /\/download\//i.test(href);
-      if (versionRegex.test(label) && directBinary) {
-        downloadHref = toAbsoluteUrl(href);
-      } else if (versionRegex.test(href) && directBinary) {
-        downloadHref = toAbsoluteUrl(href);
-      }
-    });
-    return downloadHref;
-  };
-
-  let downloadUrl = findDownloadLink(appHtml);
+  let downloadUrl = findVersionDownloadUrl(appHtml, version);
   if (!downloadUrl) {
     const oldVersionsUrl = `${baseUrl}/old-versions`;
     console.error(`[apkcube] Checking older versions: ${oldVersionsUrl}`);
     try {
       const oldHtml = await fetchHtml(oldVersionsUrl);
-      downloadUrl = findDownloadLink(oldHtml);
+      downloadUrl = findVersionDownloadUrl(oldHtml, version);
     } catch {
       // Keep downloadUrl empty; handled below.
     }
@@ -403,6 +439,7 @@ module.exports = {
   getApkcubeUrl,
   buildAppBaseUrl,
   parseSearchBaseUrl,
+  findVersionDownloadUrl,
   discoverApkcubeUrl,
   resolveApkcubeUrl,
 };

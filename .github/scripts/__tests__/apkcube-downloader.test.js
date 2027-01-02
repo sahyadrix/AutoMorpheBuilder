@@ -18,6 +18,7 @@ const {
   getApkcubeUrl,
   buildAppBaseUrl,
   parseSearchBaseUrl,
+  findVersionDownloadUrl,
 } = require('../apkcube-downloader');
 
 describe('apkcube-downloader', () => {
@@ -44,5 +45,22 @@ describe('apkcube-downloader', () => {
     expect(parseSearchBaseUrl(html, 'com.soosu.notialarm', {
       excludeUrl: 'https://apkcube.com/app/com.soosu.notialarm',
     })).toBeNull();
+  });
+
+  test('findVersionDownloadUrl matches /old-versions rows with version pages or direct links', () => {
+    const oldVersionsHtml = `
+      <div class="version-row">
+        <span>NotiAlarm: Smart Alert Filter 1.3.58 (350103265)</span>
+        <a href="/notialarm-smart-alert-filter/com.soosu.notialarm/1.3.58">Download</a>
+      </div>
+      <div class="version-row">
+        <span>NotiAlarm: Smart Alert Filter 1.3.56 (350103263)</span>
+        <a href="/notialarm-smart-alert-filter/com.soosu.notialarm/1.3.56">Download</a>
+      </div>
+      <a href="/notialarm-smart-alert-filter/com.soosu.notialarm/old-versions">Old versions</a>
+    `;
+    expect(findVersionDownloadUrl(oldVersionsHtml, '1.3.56'))
+      .toBe('https://apkcube.com/notialarm-smart-alert-filter/com.soosu.notialarm/1.3.56');
+    expect(findVersionDownloadUrl(oldVersionsHtml, '1.3.55')).toBe('');
   });
 });

@@ -226,7 +226,8 @@
       "name": "notialarm",
       "repo": "heval99/Heval-Morphe-Patches",
       "branch": "main",
-      "display_name": "NotiAlarm"
+      "display_name": "NotiAlarm",
+      "apkcube_url": "https://apkcube.com/notialarm-smart-alert-filter/com.soosu.notialarm"
     },
     "com.brave.browser": {
       "name": "brave",

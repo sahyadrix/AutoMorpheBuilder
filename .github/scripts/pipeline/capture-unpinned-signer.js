@@ -44,36 +44,18 @@ function resolvePackageId(config, appId) {
 // 2. Core Capture Logic (Pure / Injectable for Tests)
 // ---------------------------------------------------------------------------
 
-function captureUnpinnedSigner({
-  appId,
-  apkPath,
-  apkVersion = '',
-  config,
-  signers,
+/**
+ * Cross-check an already-extracted unpinned signer entry against upstream
+ * `patches-list.json` `signatures[]` and write `out-signers/<pkgId>.json`
+ * atomically. Used both pre-merge in `download-supported-apk.js` (before
+ * APKEditor invalidates a bundle's original signature) and by the CLI step.
+ */
+function writeVerifiedSignerSnippet({
+  pkgId,
+  entry,
   patchList = null,
-  apksignerJar = findApksignerJar(),
-  java = 'java',
-  run = execFileSync,
   outDir = 'out-signers',
-  extract = unlistedEntry,
 }) {
-  const pkgId = resolvePackageId(config, appId);
-
-  if (signers && Object.prototype.hasOwnProperty.call(signers, pkgId)) {
-    return { status: 'already-pinned', pkgId };
-  }
-
-  let entry;
-  try {
-    entry = extract(apkPath, { apksignerJar, java, run }, apkVersion);
-  } catch (err) {
-    return {
-      status: 'extract-failed',
-      pkgId,
-      error: String((err && err.message) || err).split('\n')[0],
-    };
-  }
-
   const sha256 = Array.isArray(entry?.sha256) ? String(entry.sha256[0] || '').toLowerCase() : '';
   if (!/^[0-9a-f]{64}$/.test(sha256)) {
     return {
@@ -104,6 +86,44 @@ function captureUnpinnedSigner({
     outFile,
     verifyMessage: verify.message,
   };
+}
+
+function captureUnpinnedSigner({
+  appId,
+  apkPath,
+  apkVersion = '',
+  config,
+  signers,
+  patchList = null,
+  apksignerJar = findApksignerJar(),
+  java = 'java',
+  run = execFileSync,
+  outDir = 'out-signers',
+  extract = unlistedEntry,
+}) {
+  const pkgId = resolvePackageId(config, appId);
+
+  if (signers && Object.prototype.hasOwnProperty.call(signers, pkgId)) {
+    return { status: 'already-pinned', pkgId };
+  }
+
+  const existingSnippet = path.join(outDir, `${pkgId}.json`);
+  if (fs.existsSync(existingSnippet)) {
+    return { status: 'already-captured', pkgId, outFile: existingSnippet };
+  }
+
+  let entry;
+  try {
+    entry = extract(apkPath, { apksignerJar, java, run }, apkVersion);
+  } catch (err) {
+    return {
+      status: 'extract-failed',
+      pkgId,
+      error: String((err && err.message) || err).split('\n')[0],
+    };
+  }
+
+  return writeVerifiedSignerSnippet({ pkgId, entry, patchList, outDir });
 }
 
 // ---------------------------------------------------------------------------
@@ -142,6 +162,10 @@ function main() {
     console.log(`${result.pkgId} is already pinned in apk-signers.json — skipping.`);
     return;
   }
+  if (result.status === 'already-captured') {
+    console.log(`Pre-merge signer snippet already captured for ${result.pkgId} (${result.outFile}).`);
+    return;
+  }
   if (result.status === 'extract-failed') {
     console.log(`::warning::Could not extract verified SHA-256 for ${result.pkgId} (from ${apkPath}): ${result.error}`);
     return;
@@ -159,4 +183,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { captureUnpinnedSigner, resolvePackageId, writeJsonAtomic };
+module.exports = { captureUnpinnedSigner, writeVerifiedSignerSnippet, resolvePackageId, writeJsonAtomic };

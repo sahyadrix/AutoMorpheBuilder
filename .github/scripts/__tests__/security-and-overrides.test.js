@@ -136,6 +136,17 @@ describe('capture-unpinned-signer', () => {
       expect(readJsonOrNull(res.outFile)).toEqual({
         'com.example.app': { sha256: [shaA], subject: 'CN=Real', seen: '1.2.3' },
       });
+
+      // Subsequent CLI fallback skips cleanly when pre-merge snippet already exists.
+      const second = captureUnpinnedSigner({
+        appId: 'com.example.app',
+        apkPath: 'apps/example.apk',
+        config: { patch_repos: { 'com.example.app': {} } },
+        signers: {},
+        outDir: dir,
+        extract: () => { throw new Error('should not re-extract merged APK'); },
+      });
+      expect(second.status).toBe('already-captured');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
