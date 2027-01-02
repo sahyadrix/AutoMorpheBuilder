@@ -56,12 +56,12 @@ body:
     id: arch
     attributes:
       label: preferred_arch
-    options:
-      - arm64-v8a
-      - armeabi-v7a
-      - x86
-      - x86_64
-      - universal
+      options:
+        - arm64-v8a
+        - armeabi-v7a
+        - x86
+        - x86_64
+        - universal
 
   - type: input
     id: dpi
@@ -73,12 +73,12 @@ body:
     id: artifact_format
     attributes:
       label: Artifact format
-    options:
-      - Monolithic APK
-      - XAPK bundle
-      - APKM bundle
-      - APKS bundle
-      - Unknown
+      options:
+        - Monolithic APK
+        - XAPK bundle
+        - APKM bundle
+        - APKS bundle
+        - Unknown
 
   - type: input
     id: error_code
@@ -97,14 +97,14 @@ body:
     id: pin_version
     attributes:
       label: Is `pin_version` set in config.json for this app?
-    options:
-      - "No"
-      - "Yes"
+      options:
+        - "No"
+        - "Yes"
 
   - type: dropdown
     id: download_urls_cache
     attributes:
       label: Is a `download_urls` cache entry in use for this app/version?
-    options:
-      - "No"
-      - "Yes"
+      options:
+        - "No"
+        - "Yes"
