@@ -399,6 +399,7 @@
       "Reconnect when stuck": true,
       "Remove server change delay": true,
       "Show free server locations": true,
+      "Sort servers by latency": true,
       "Split tunneling rules": true,
       "Unlock LAN connections": true,
       "Unlock NetShield": true,
