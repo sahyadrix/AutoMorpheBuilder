@@ -800,7 +800,12 @@ jobs:
           merge-multiple: true
 
       - name: List downloaded APKs
-        run: ls -la apks/
+        run: |
+          if [ -d apks ]; then
+            ls -la apks/
+          else
+            echo "No APKs to publish (all build jobs failed)."
+          fi
 
       - name: Publish per-app releases
         id: publish
