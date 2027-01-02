@@ -53,6 +53,7 @@ module.exports = [
       },
     },
     rules: {
+      strict: ['error', 'global'],
       'no-unused-vars': ['error', {
         argsIgnorePattern: '^_',
         varsIgnorePattern: '^_',

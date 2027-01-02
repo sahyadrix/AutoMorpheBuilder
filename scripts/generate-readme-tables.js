@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+// CLI wrapper delegating pure README/Obtainium generation logic to .github/scripts/generate-readme-tables.js.
 
 /**
  * scripts/generate-readme-tables.js — CLI entrypoint for the README Obtainium generator.

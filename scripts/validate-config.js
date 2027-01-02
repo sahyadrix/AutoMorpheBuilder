@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+// CLI wrapper delegating semantic validation rules to .github/scripts/validate-config.js.
 
 /**
  * scripts/validate-config.js — CLI entry for config + patches validation.

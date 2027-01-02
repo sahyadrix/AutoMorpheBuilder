@@ -35,10 +35,15 @@ body:
         - cached tools/*.apk
         - URL cache (~/.cache/auto-morphe-builder/urls/)
         - config.json download_urls
+        - goopdl (Google Play)
+        - apkpure-exact
         - apkeep (APKPure)
         - APKMirror-API
         - APKMirror scraper (curl)
         - APKMirror scraper (Chromium fallback)
+        - Uptodown
+        - APKCombo
+        - APKCube
         - none (download failed)
 
   - type: textarea

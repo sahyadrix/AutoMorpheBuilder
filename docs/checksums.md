@@ -23,7 +23,7 @@ The pinned values in the manifest are a **tripwire, not the primary gate**:
 2. The pinned row already in `checksums/tools.sha256` (if any) is only one of the two things being compared; the more useful line is `SHA-256 verified against upstream API digest (….)`, which is what actually matched the local bytes.
 3. If the upstream version bumped, the API digest printed in the prior step is your new pin target. Replace the line **and** the `# vX.Y.Z` annotation on the same row so the tripwire stays active. The version annotation lets the verify scripts distinguish a normal CLI bump from a same-tag republish attack. A stale pin whose annotation no longer matches the running CLI tag is logged as a `TODO(refresh-pin-…)` instead of failing the build — but the next run with the same tag will fail closed if the asset is tampered with, so refresh promptly.
 
-### Example: bumping `morphe-desktop.jar` from v1.15.0 → v1.15.1
+### Example: bumping `morphe-desktop.jar` from v1.15.0 → v2.10.0
 
 Before:
 ```
@@ -32,7 +32,7 @@ Before:
 
 After (one-line edit, both SHA and `# vX.Y.Z` annotation refresh together):
 ```
-6ae9954cd4e22e61055cf9ef6b0bbd25556d2092f354031828f824dc0f7364e1  morphe-desktop.jar  # v1.15.1
+7199287f5d45db7fdf05d8f0ff9111b5f8fb259e9e03e210c6a8a090f974bbb1  morphe-desktop.jar  # v2.10.0
 ```
 
 The verify scripts in `download_morphe_tools.sh` and `fetch_morphe_tools.sh` extract the version annotation via the `tools_sha_pinned_version` helper in `.github/scripts/pipeline/lib/checksums.sh`; if the helper returns empty (no annotation, malformed row), disagreement still fails closed so a damaged manifest cannot silently disable the tripwire.

@@ -193,7 +193,7 @@ Signed builds are enforced — missing `KEYSTORE_BASE64` or `KEYSTORE_PASSWORD` 
 ## APK download & signing
 
 <p align="center">
-  <img src="assets/download-pipeline.svg" alt="AutoMorpheBuilder APK download and isolated signing pipeline" width="100%" />
+  <img src="assets/download-pipeline.svg" alt="AutoMorpheBuilder APK download and parallel signing pipeline" width="100%" />
 </p>
 
 <details>

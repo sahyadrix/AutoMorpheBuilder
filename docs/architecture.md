@@ -68,7 +68,7 @@ Runs first. Failures here short-circuit the rest of the workflow.
 | Step | Script | Purpose |
 |------|--------|---------|
 | Resolve latest Morphe + CLI versions | `pipeline/check_versions.sh` | Emits the optimistic default (`should-build=true`, full matrix) — the downstream filter overrides it. |
-| Set up Java 21 | `actions/setup-java@v5` | Required for `java -jar morphe-desktop.jar`. Default runner Java is older and fails to invoke the jar. |
+| Set up Java 21 | `actions/setup-java@v6.3.0` | Required for `java -jar morphe-desktop.jar`. Default runner Java is older and fails to invoke the jar. |
 | Preflight per-app patch availability | `scripts/preflight-apps.js` | Uses the shared resolver for exact tagged raw metadata or a same-release asset. Missing usable compatibility is explicitly deferred until verified tools exist; usable metadata rejects unsupported packages. |
 | Download morphe-desktop + patches `.mpp` | `pipeline/download_morphe_tools.sh` | Provides the jar + per-repository/tag `.mpp` files the filter step needs. Runs **unconditionally** so the filter step runs before the expensive Playwright / apkeep / aapt installs. |
 | Validate deferred patch metadata | `scripts/preflight-apps.js` with `CLI_TAG` | Immediately after verified tool download, derives missing metadata from the exact MPP and configured CLI, validates packages, and writes per-tag metadata atomically. Errors stop before APK downloads and filtering. |

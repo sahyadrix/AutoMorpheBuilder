@@ -53,7 +53,7 @@ The following are not security issues for this repository:
 
 ## Security maintenance checks
 
-Use the repository's [Dependabot alerts](https://github.com/nxn94/AutoMorpheBuilder/security/dependabot) (maintainer access) for tracked findings, and run both `npm audit` and `npm audit --omit=dev` against the current lockfile. The full audit includes test and tooling dependencies; the second isolates production dependencies. Passing CI or CodeQL does not imply either audit is clean.
+Use the repository's [Dependabot alerts](https://github.com/sahyadrix/AutoMorpheBuilder/security/dependabot) (maintainer access) for tracked findings, and run both `npm audit` and `npm audit --omit=dev` against the current lockfile. The full audit includes test and tooling dependencies; the second isolates production dependencies. Passing CI or CodeQL does not imply either audit is clean.
 
 See `package.json` for override ranges and `package-lock.json` for resolved versions. After changing either, verify with a clean `npm ci` and `npm run check` on Node.js 24 or newer.
 

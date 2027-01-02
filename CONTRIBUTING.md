@@ -18,7 +18,7 @@ This is a config-only change:
 
 1. Add an entry to `config.json` `patch_repos` with `name`, `repo`, `branch`, and (recommended) `apkmirror_path` (APKMirror URL slug).
 2. (Optional) Set `pin_version` to lock the build to a specific APK version, or `pin_patch_tag` to lock the patches release.
-3. Push `config.json` to `main`/`dev` (or trigger `.github/workflows/update-patches.yml` manually) to populate `patches.json`, fetch the app's official icon from Google Play (`source_package || packageId`) into `assets/icons/`, generate its capsule pill (`assets/badges/<name>.svg`), and update `README.md` + `obtainium-export.json`. To override an icon manually, save it at `assets/icons/<name>.png`; run `node scripts/generate-readme-tables.js --refresh-icons` to force re-fetching all icons from Google Play.
+3. Push `config.json` to `main`/`dev` (or trigger `.github/workflows/update-patches.yml` manually) to populate `patches.json`, fetch the app's official icon from Google Play (`source_package || packageId`) into `assets/icons/`, generate its capsule pill (`assets/badges/<name>.svg`), and update `README.md` + `obtainium-export.json`. To override an icon manually, save it at `assets/icons/<name>.png` (or `.jpg`, e.g. `gmaps.jpg`, `protonvpn.jpg`, `x.jpg`); run `node scripts/generate-readme-tables.js --refresh-icons` to force re-fetching all icons from Google Play.
 4. Edit `patches.json` to enable/disable specific patches.
 5. (Recommended) Add the developer's signing-certificate SHA-256 to `.github/scripts/apk-signers.json`. It's under "APK certificate fingerprints" on any APKMirror download page for the app. Apps not listed build without the check, and the build log and job summary print the APK's signer as an entry ready to paste: compare its digest with APKMirror's before adding it.
 6. Push — the next scheduled or manual build picks up the app via the dynamic matrix.
@@ -90,7 +90,7 @@ A PR is mergeable when:
 ## Development requirements
 
 - **Node.js ≥ 24** (matches `engines.node` in `package.json` and the GitHub Actions runner). Older versions are not supported.
-- **Java 21** (Temurin) on the PATH for morphe-desktop. The workflow installs this via `actions/setup-java@v5`.
+- **Java 21** (Temurin) on the PATH for morphe-desktop. The workflow installs this via `actions/setup-java@v6.3.0`.
 - **`zip`** is required for `apk-selection.test.js` and `apk-abi-validator.test.js` to exercise their fixtures. Install via `sudo apt-get install -y zip` (Ubuntu) or `brew install zip` (macOS). Without it, those tests are skipped (not a hard fail, but flagged).
 - **Docker** (optional) for `actionlint` if you do not want to install the binary.
 
@@ -108,7 +108,7 @@ npm test
 # Full local gate: lint, tests, config, agent docs and the generated Obtainium table
 npm run check
 
-# Lint JS (flat-config ESLint, scoped to .github/scripts/)
+# Lint JS (flat-config ESLint, scoped to .github/scripts src scripts ui/assets)
 npm run lint
 
 # Lint YAML workflows (pick one)
@@ -129,7 +129,7 @@ A "fully green" PR shows no skipped tests, no lint warnings, no `actionlint` fin
 
 ## Repo rules
 
-- **No unsigned releases.** The build matrix deliberately patches with `--unsigned` so third-party patch code has no signing secrets. `create-release` must sign and verify every APK before publication; do not add an env-gated signing bypass.
+- **No unsigned releases.** The `build` matrix patches with `morphe-desktop patch --unsigned`, strips unused ABIs, and signs/verifies every APK in parallel using `environment: signing` before `create-release` publishes; do not add an env-gated signing bypass.
 - **No force-pushes to `dev` or `main`.** Squash or rebase locally before pushing.
 - **No secrets in the tree.** The `.gitignore` blocks `*.jks`, `*.keystore`, `*.p12`, `*.pfx`, `*.pem`, `*.b64`, `morphe.jks*`. Do not weaken it.
 - **No workflow `uses:` downgrades.** Action references are pinned to full commit SHAs with version comments. Preserve those pins; Dependabot updates them via `.github/dependabot.yml`.

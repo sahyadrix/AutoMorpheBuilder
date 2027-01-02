@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+'use strict';
 
 /**
  * Clean up stale GitHub Actions caches for the AutoMorpheBuilder project.

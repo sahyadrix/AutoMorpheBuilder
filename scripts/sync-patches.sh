@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# CLI wrapper delegating tag resolution and patch syncing to .github/scripts/pipeline/sync-patches.sh.
 #
 # Resolve patch repository release tags and sync patches.json.
 # Extracted from .github/workflows/update-patches.yml so the workflow

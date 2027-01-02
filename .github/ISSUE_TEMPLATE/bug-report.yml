@@ -15,9 +15,9 @@ body:
       label: Preliminary checks
       description: Confirm you have worked through these before filing.
       options:
-        - label: I searched [existing issues](https://github.com/nxn94/AutoMorpheBuilder/issues?q=is%3Aissue) and did not find a duplicate.
+        - label: I searched [existing issues](https://github.com/sahyadrix/AutoMorpheBuilder/issues?q=is%3Aissue) and did not find a duplicate.
           required: true
-        - label: I read [docs/troubleshooting.md](https://github.com/nxn94/AutoMorpheBuilder/blob/dev/docs/troubleshooting.md) and the issue is not listed there.
+        - label: I read [docs/troubleshooting.md](https://github.com/sahyadrix/AutoMorpheBuilder/blob/main/docs/troubleshooting.md) and the issue is not listed there.
           required: true
         - label: I am running the latest commit on the `dev` branch of this repository.
           required: true
@@ -29,7 +29,7 @@ body:
     attributes:
       label: Workflow run URL
       description: Link to the failing GitHub Actions run (Actions → click the run → copy URL). Public runs only.
-      placeholder: https://github.com/nxn94/AutoMorpheBuilder/actions/runs/123456789
+      placeholder: https://github.com/sahyadrix/AutoMorpheBuilder/actions/runs/123456789
 
   - type: input
     id: app_package
