@@ -112,7 +112,7 @@ describe('aapt package verification', () => {
     });
     const res1 = validateApkVersion('bad.apk', '1.0', { execFileSyncImpl: jest.fn(() => { throw parseErr; }) });
     expect(res1.valid).toBe(false);
-    expect(res1.error).toMatch(/aapt failed to parse APK.*Invalid file/);
+    expect(res1.error).toMatch(/aapt dump failed:.*Invalid file/);
 
     const missingErr = Object.assign(new Error('not found'), { code: 'ENOENT' });
     const res2 = validateApkVersion('bad.apk', '1.0', { execFileSyncImpl: jest.fn(() => { throw missingErr; }) });

@@ -153,7 +153,7 @@ function validateApkVersion(apkPath, expectedVersion, opts = {}) {
     return {
       valid: false,
       actualVersion: 'unknown',
-      error: `aapt failed to parse APK (${detail})`,
+      error: `aapt dump failed: ${detail}`,
     };
   }
 
