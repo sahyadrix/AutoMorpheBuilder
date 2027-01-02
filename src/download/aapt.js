@@ -70,36 +70,78 @@ function parseVersionFromBadging(badgingStdout) {
  *   `expectedVersion`. `valid: false` carries `error` with the
  *   reason (no aapt, no versionName, mismatch).
  */
+/**
+ * Return candidate `aapt` / `aapt2` executable paths, preferring `PATH`
+ * entries and falling back to `$ANDROID_HOME/build-tools/<ver>/` when the
+ * binary was restored without updating `PATH`.
+ *
+ * @param {NodeJS.ProcessEnv} [env=process.env]
+ * @returns {string[]}
+ */
+function findAaptCandidates(env = process.env) {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const candidates = ['aapt', 'aapt2'];
+  const sdkHome = env.ANDROID_HOME || '/tmp/android-sdk';
+  const btRoot = path.join(sdkHome, 'build-tools');
+  try {
+    const versions = fs.readdirSync(btRoot).sort().reverse();
+    for (const ver of versions) {
+      for (const bin of ['aapt', 'aapt2']) {
+        const full = path.join(btRoot, ver, bin);
+        if (fs.existsSync(full)) candidates.push(full);
+      }
+    }
+  } catch { /* ANDROID_HOME/build-tools not present */ }
+  return candidates;
+}
+
 function validateApkVersion(apkPath, expectedVersion, opts = {}) {
   // Lazy require so the module-load cost only hits the
   // validateApkVersion path (it's not used by the URL-only
   // resolver paths).
   const { execFileSync } = require('node:child_process');
   const execFileSyncImpl = opts.execFileSyncImpl || execFileSync;
+  const candidates = opts.execFileSyncImpl ? ['aapt', 'aapt2'] : findAaptCandidates();
 
   let output;
-  try {
-    output = execFileSyncImpl('aapt', ['dump', 'badging', apkPath], { encoding: 'utf8', timeout: opts.timeoutMs?.() });
-  } catch (err1) {
+  let lastExecError = null;
+  let foundBinary = false;
+
+  for (const bin of candidates) {
     try {
-      output = execFileSyncImpl('aapt2', ['dump', 'badging', apkPath], { encoding: 'utf8', timeout: opts.timeoutMs?.() });
-    } catch (err2) {
-      const missingBoth = err1?.code === 'ENOENT' && err2?.code === 'ENOENT';
-      if (missingBoth) {
-        return {
-          valid: false,
-          actualVersion: 'unknown',
-          error: 'aapt not available - cannot validate version',
-        };
-      }
-      const primary = err1?.code !== 'ENOENT' ? err1 : err2;
-      const detail = String(primary?.stderr || primary?.message || '').split(/\r?\n/).find((l) => l.trim()) || 'unknown error';
+      output = execFileSyncImpl(bin, ['dump', 'badging', apkPath], {
+        encoding: 'utf8',
+        timeout: opts.timeoutMs?.(),
+      });
+      foundBinary = true;
+      lastExecError = null;
+      break;
+    } catch (err) {
+      if (err && err.code === 'ENOENT') continue;
+      foundBinary = true;
+      lastExecError = err;
+    }
+  }
+
+  if (lastExecError || !foundBinary) {
+    if (!foundBinary) {
       return {
         valid: false,
         actualVersion: 'unknown',
-        error: `aapt dump failed: ${detail.trim()}`,
+        error: 'aapt not available - cannot validate version',
       };
     }
+    const detail = (lastExecError.stderr || lastExecError.message || 'failed to read APK metadata')
+      .toString()
+      .split('\n')[0]
+      .trim()
+      .slice(0, 140);
+    return {
+      valid: false,
+      actualVersion: 'unknown',
+      error: `aapt failed to parse APK (${detail})`,
+    };
   }
 
   const actualVersion = parseVersionFromBadging(output);
