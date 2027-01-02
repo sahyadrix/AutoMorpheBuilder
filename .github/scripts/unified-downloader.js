@@ -39,6 +39,7 @@ const { downloadWithGoopdl } = require('./goopdl-downloader');
 const { resolveUptodownUrl } = require('./uptodown-downloader');
 const { resolveApkcomboUrl } = require('./apkcombo-downloader');
 const { resolveApkcubeUrl } = require('./apkcube-downloader');
+const { recordDiscoveredOverride } = require('./pipeline/apply-source-overrides');
 const { isChallenge, fetchFromSolverHtml } = require('./cf_get');
 const { openApkmirror, navigateApkmirror, extractVersionCode } = require('./apkmirror-browser');
 const { ABI_MISMATCH, validateDownloadedApkAbi } = require('./apk-abi-validator');
@@ -495,6 +496,7 @@ async function discoverApkmirrorPath(packageId, appName = getAppName(packageId),
     });
     if (found) {
       console.error(`[apkmirror] Discovered path for ${packageId}: ${found}`);
+      recordDiscoveredOverride(process.env.APK_BUILD_ID || packageId, 'apkmirror_path', found);
       return found;
     }
   }

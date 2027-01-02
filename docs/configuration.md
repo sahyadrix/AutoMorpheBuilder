@@ -193,7 +193,7 @@ When Cloudflare blocks the `/all-versions/` page (403), the downloader falls bac
 | Required | no |
 | Examples | `"https://apkpure.com/youtube/com.google.android.youtube"`, `"https://youtube.en.uptodown.com/android"`, `"https://apkcombo.com/youtube/com.google.android.youtube"`, `"https://apkcube.com/com.google.android.youtube"` |
 
-Optional per-app URL overrides matching the unified discovery architecture across all four sources:
+Optional per-app URL overrides matching the unified discovery architecture across all five sources:
 
 - If set, the override is tried first.
 - If omitted, returning HTTP 404, or failing to match, each downloader falls back automatically to dynamic discovery using `packageId` first and `name` second (ignoring generic store/nav/footer links), with challenged/403 pages routed through `cf_get.fetchFromSolverHtml`.

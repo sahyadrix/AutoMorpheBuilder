@@ -355,6 +355,22 @@ if tools_sha_pinned "APKEditor.jar"; then
     exit 1
   fi
   log "APKEditor.jar SHA-256 verified"
+else
+  # Fallback: verify against GitHub Releases API asset digest when available so new tags stay checked.
+  gh_digest="$(
+    gh release view "$APKEDITOR_TAG" --repo REAndroid/APKEditor --json assets \
+      -q ".assets[] | select(.name == \"${APKEDITOR_ASSET}\") | .digest // empty" \
+      | head -n1
+  )"
+  if [[ "$gh_digest" == sha256:* ]]; then
+    expected_sha="${gh_digest#sha256:}"
+    actual_sha="$(sha256sum "$APKEDITOR_JAR_PATH" | awk '{print $1}')"
+    if [ "$actual_sha" != "$expected_sha" ]; then
+      log_error "APKEditor.jar GitHub digest mismatch: expected ${expected_sha}, got ${actual_sha}."
+      exit 1
+    fi
+    log "APKEditor.jar SHA-256 verified against GitHub release digest"
+  fi
 fi
 
 json_set_output apkeditor_jar "$APKEDITOR_JAR_PATH"

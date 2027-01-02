@@ -28,7 +28,10 @@ under `lib/` and are sourced (not executed) by the per-step scripts.
 ├── retry_fresh_original.sh   patch again on a fresh original after a fingerprint failure on a cached one
 ├── create_release.sh         publish per-app GitHub Releases
 ├── resolve-tag.sh            resolve branch → tag (sourced by check_versions.sh + update-patches.yml)
-└── sync-patches.sh           sync patches.json from upstream patch repos (invoked by update-patches.yml)
+├── sync-patches.sh           sync patches.json from upstream patch repos (invoked by update-patches.yml)
+├── apply-source-overrides.js merge discovered base source URLs atomically into config.json
+├── upload-pre-downloaded-apks.js upload per-app pre-downloaded APKs via @actions/artifact
+└── verify-unpinned-signer.js cross-check unpinned TOFU signers against upstream signatures[]
 ```
 
 The Node.js helpers under `.github/scripts/` are unchanged: they're still
