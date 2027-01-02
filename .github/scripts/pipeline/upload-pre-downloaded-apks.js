@@ -13,9 +13,10 @@
  *   matrix job pull only its own APK (~80-150 MB) instead of the entire
  *   ~1.5-2 GB archive.
  *
- * Uses `@actions/artifact` v2+ (bundled with `actions/upload-artifact` runtime
- * or installed via npm). If `@actions/artifact` is not available in node_modules,
- * falls back cleanly to a warning so the build matrix downloads missing APKs.
+ * Uses `@actions/artifact` v6+ via dynamic ESM `import()` so this file stays
+ * CommonJS-compatible with `.github/actions/upload-pre-downloaded-apks/action.yml`.
+ * If `@actions/artifact` cannot be loaded, logs a warning and returns cleanly so
+ * downstream matrix jobs fall back to downloading/caching APKs.
  *
  * Environment:
  *   TOOLS_DIR      optional  default `./tools`
@@ -28,7 +29,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // ---------------------------------------------------------------------------
-// Configuration
+// 1. Configuration
 // ---------------------------------------------------------------------------
 
 const TOOLS_DIR = process.env.TOOLS_DIR || './tools';
@@ -38,7 +39,7 @@ const RETENTION_DAYS = Math.max(1, parseInt(process.env.RETENTION_DAYS || '1', 1
 const APK_EXTENSIONS = new Set(['.apk', '.xapk', '.apkm', '.apks']);
 
 // ---------------------------------------------------------------------------
-// Helpers
+// 2. File & Output Helpers
 // ---------------------------------------------------------------------------
 
 /**
@@ -97,17 +98,42 @@ function writeGithubOutput(name, value) {
 }
 
 // ---------------------------------------------------------------------------
-// Main Entrypoint
+// 3. ESM Artifact Client Loader
 // ---------------------------------------------------------------------------
 
-async function main() {
+/**
+ * Dynamically import `@actions/artifact` (ESM-only in v6+).
+ *
+ * @returns {Promise<{ DefaultArtifactClient: Function }>}
+ */
+async function loadArtifactModule() {
+  return import('@actions/artifact');
+}
+
+// ---------------------------------------------------------------------------
+// 4. Main Entrypoint
+// ---------------------------------------------------------------------------
+
+/**
+ * Upload one uncompressed artifact per pre-downloaded app.
+ *
+ * @param {object} [opts={}]
+ * @param {() => Promise<{ DefaultArtifactClient: Function }>} [opts.loadModule]
+ */
+async function main({ loadModule = loadArtifactModule } = {}) {
   const uploadedApps = [];
 
   let DefaultArtifactClient;
   try {
-    ({ DefaultArtifactClient } = require('@actions/artifact'));
+    ({ DefaultArtifactClient } = await loadModule());
   } catch {
     console.log('::warning::@actions/artifact is not installed; skipping per-app pre-download artifact uploads.');
+    writeGithubOutput('uploaded-apps', JSON.stringify(uploadedApps));
+    return;
+  }
+
+  if (typeof DefaultArtifactClient !== 'function') {
+    console.log('::warning::@actions/artifact DefaultArtifactClient export missing; skipping per-app uploads.');
     writeGithubOutput('uploaded-apps', JSON.stringify(uploadedApps));
     return;
   }
@@ -158,4 +184,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { collectApkFiles, listDownloadedApps, writeGithubOutput, main };
+module.exports = { collectApkFiles, listDownloadedApps, writeGithubOutput, loadArtifactModule, main };

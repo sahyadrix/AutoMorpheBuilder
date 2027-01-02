@@ -128,15 +128,11 @@ describe('upload-pre-downloaded-apks', () => {
     fs.writeFileSync(fileC, 'c');
 
     const uploadArtifact = jest.fn().mockResolvedValue({ id: 42, size: 2 * 1024 * 1024 });
-    jest.resetModules();
-    jest.doMock('@actions/artifact', () => ({
-      DefaultArtifactClient: jest.fn(() => ({ uploadArtifact })),
-    }));
-    Object.assign(process.env, { APK_DIR: apkDir, RESULTS_DIR: resultsDir, RETENTION_DAYS: '3' });
     const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
-
-    const { main } = require('../pipeline/upload-pre-downloaded-apks');
-    await main();
+    const { main } = loadUploader({ APK_DIR: apkDir, RESULTS_DIR: resultsDir, RETENTION_DAYS: '3' });
+    await main({
+      loadModule: async () => ({ DefaultArtifactClient: jest.fn(() => ({ uploadArtifact })) }),
+    });
 
     expect(uploadArtifact).toHaveBeenCalledTimes(2);
     expect(uploadArtifact).toHaveBeenNthCalledWith(1, 'pre-downloaded-com.alpha', [fileA], appA, {
@@ -161,15 +157,11 @@ describe('upload-pre-downloaded-apks', () => {
     const uploadArtifact = jest.fn()
       .mockRejectedValueOnce(new Error('network blip'))
       .mockResolvedValueOnce({ id: 7, size: 1024 });
-    jest.resetModules();
-    jest.doMock('@actions/artifact', () => ({
-      DefaultArtifactClient: jest.fn(() => ({ uploadArtifact })),
-    }));
-    Object.assign(process.env, { APK_DIR: apkDir, RESULTS_DIR: resultsDir, RETENTION_DAYS: '1' });
     const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
-
-    const { main } = require('../pipeline/upload-pre-downloaded-apks');
-    await main();
+    const { main } = loadUploader({ APK_DIR: apkDir, RESULTS_DIR: resultsDir, RETENTION_DAYS: '1' });
+    await main({
+      loadModule: async () => ({ DefaultArtifactClient: jest.fn(() => ({ uploadArtifact })) }),
+    });
 
     const output = logSpy.mock.calls.flat().join('\n');
     expect(output).toContain('::warning::Failed to upload pre-downloaded-com.fail: network blip');
@@ -177,16 +169,24 @@ describe('upload-pre-downloaded-apks', () => {
   });
 
   test('main warns gracefully when @actions/artifact cannot be loaded', async () => {
-    jest.resetModules();
-    jest.doMock('@actions/artifact', () => {
-      throw new Error('Cannot find module');
-    });
-    Object.assign(process.env, { APK_DIR: apkDir, RESULTS_DIR: resultsDir });
     const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
-
-    const { main } = require('../pipeline/upload-pre-downloaded-apks');
-    await main();
+    const { main } = loadUploader({ APK_DIR: apkDir, RESULTS_DIR: resultsDir });
+    await main({
+      loadModule: async () => {
+        throw new Error('Cannot find module');
+      },
+    });
 
     expect(logSpy.mock.calls.flat().join('\n')).toContain('@actions/artifact is not installed');
+  });
+
+  test('main warns gracefully when DefaultArtifactClient export is missing', async () => {
+    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+    const { main } = loadUploader({ APK_DIR: apkDir, RESULTS_DIR: resultsDir });
+    await main({
+      loadModule: async () => ({}),
+    });
+
+    expect(logSpy.mock.calls.flat().join('\n')).toContain('DefaultArtifactClient export missing');
   });
 });

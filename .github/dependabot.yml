@@ -22,9 +22,6 @@ updates:
     # need to move together. Bump manually after testing locally.
     ignore:
       - dependency-name: "playwright"
-      # Stay on v2.x until upload-pre-downloaded-apks.js migrates off CommonJS.
-      - dependency-name: "@actions/artifact"
-        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
