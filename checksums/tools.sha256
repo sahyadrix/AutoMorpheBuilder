@@ -43,7 +43,8 @@ a9cd40df818845456be6d696de6110c89edf4b0a0580cb83438ed6b25a366e67  APKEditor.jar 
 # SDK release — once pinned they don't drift within a build-tools
 # version line.
 #
-# TODO(pin-aapt2): drop in the sha256 of build-tools;35.0.0 once captured.
+# Set repo variable EXPECTED_AAPT_CMDLINE_TOOLS_SHA256 (or paste below once captured):
+# <REPLACE_WITH_VERIFIED_SHA256>  commandlinetools-linux.zip  # cmdline-tools
 
 # --- Playwright Chromium (chrome-for-testing) --------------------------------
 # The Chrome-for-testing CDN does NOT publish a sibling `.sha256` for
@@ -52,7 +53,10 @@ a9cd40df818845456be6d696de6110c89edf4b0a0580cb83438ed6b25a366e67  APKEditor.jar 
 # install with a TODO note; copy that hash here when you want strict
 # verification.
 #
-# TODO(pin-chromium): drop in the sha256 of chrome-linux64.zip once captured.
+# Set repo variables EXPECTED_PLAYWRIGHT_CHROMIUM_SHA256 and
+# EXPECTED_PLAYWRIGHT_HEADLESS_SHA256 (or paste below once captured):
+# <REPLACE_WITH_VERIFIED_SHA256>  chrome-linux64.zip  # playwright-chromium
+# <REPLACE_WITH_VERIFIED_SHA256>  chrome-headless-shell-linux64.zip  # playwright-headless
 
 # --- per-repo *.mpp patches archives ----------------------------------------
 # Hash changes per (repo, release-tag) pair — too many entries for a

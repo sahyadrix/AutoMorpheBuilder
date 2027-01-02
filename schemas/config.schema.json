@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/nxn94/AutoMorpheBuilder/schemas/config.schema.json",
+  "$id": "https://github.com/sahyadrix/AutoMorpheBuilder/schemas/config.schema.json",
   "title": "AutoMorpheBuilder config.json",
   "description": "Structural schema for the build config consumed by morphe-build.yml and the Node.js helpers under .github/scripts/. Semantic checks (duplicate names, ABI enum drift, cross-key invariants) live in .github/scripts/validate-config.js and run on top of this schema in scripts/validate-config.js.",
   "type": "object",

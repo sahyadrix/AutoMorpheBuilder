@@ -30,7 +30,7 @@
  *   - `verifyLatestTag`: enabled (`true`) per fork preference.
  */
 
-const REPO = 'nxn94/AutoMorpheBuilder';
+const REPO = 'sahyadrix/AutoMorpheBuilder';
 const REPO_AUTHOR = REPO.split('/')[0];
 const OBTAINIUM_BADGE_COLOR = '7B42BC';
 const OBTAINIUM_DEFAULT_ICON = 'android';

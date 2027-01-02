@@ -27,10 +27,16 @@ on:
 # ---------------------------------------------------------------------------
 # Permissions & Concurrency
 # ---------------------------------------------------------------------------
-# Workflow-level default. Per-job `permissions:` blocks below override
+# Workflow-level defaults. Per-job `permissions:` blocks below override
 # this where a job needs more (e.g. create-release needs `contents: write`).
 permissions:
   contents: read
+
+env:
+  # Pin the CF solver container image by immutable digest.
+  # Resolve the current digest with:
+  #   docker buildx imagetools inspect ghcr.io/sarperavci/cloudflarebypassforscraping:latest
+  CF_SOLVER_IMAGE: ghcr.io/sarperavci/cloudflarebypassforscraping@sha256:<REPLACE_WITH_VERIFIED_DIGEST>
 
 # Queue builds instead of cancelling a run that may already be publishing.
 # A scheduled run skipped by DAILY_BUILDS=paused gets its own group, or it
@@ -166,6 +172,9 @@ jobs:
         if: steps.filter.outputs.should-build == 'true'
         env:
           PLAYWRIGHT_CHROMIUM_DOWNLOAD_HOST: https://storage.googleapis.com/chrome-for-testing-public
+          # Optional archive SHA-256 pins (set via repo variables to enforce fail-closed verification).
+          EXPECTED_PLAYWRIGHT_CHROMIUM_SHA256: ${{ vars.EXPECTED_PLAYWRIGHT_CHROMIUM_SHA256 || '' }}
+          EXPECTED_PLAYWRIGHT_HEADLESS_SHA256: ${{ vars.EXPECTED_PLAYWRIGHT_HEADLESS_SHA256 || '' }}
         run: bash .github/scripts/pipeline/install_playwright.sh
 
       - name: Cache apkeep
@@ -200,6 +209,8 @@ jobs:
         if: steps.filter.outputs.should-build == 'true'
         env:
           ANDROID_HOME: /tmp/android-sdk
+          # Optional cmdline-tools ZIP SHA-256 pin (set via repo variable to enforce fail-closed verification).
+          EXPECTED_AAPT_CMDLINE_TOOLS_SHA256: ${{ vars.EXPECTED_AAPT_CMDLINE_TOOLS_SHA256 || '' }}
         run: bash .github/scripts/pipeline/install_aapt.sh
 
       # Share Android build-tools (aapt / apksigner / zipalign) with build matrix jobs
@@ -230,8 +241,7 @@ jobs:
           vars.PRE_DOWNLOAD != 'off' &&
           fromJSON(steps.filter.outputs.matrix-include)[2] != null
         run: |
-          docker run -d --name cf-solver -p 8000:8000 --shm-size=1g \
-            ghcr.io/sarperavci/cloudflarebypassforscraping:latest
+          docker run -d --name cf-solver -p 8000:8000 --shm-size=1g "$CF_SOLVER_IMAGE"
           for _ in $(seq 1 30); do
             if curl -sf http://localhost:8000/browsers >/dev/null 2>&1; then
               echo "CF solver is ready"
@@ -483,6 +493,7 @@ jobs:
         if: steps.aapt-env.outputs.ready != 'true'
         env:
           ANDROID_HOME: /tmp/android-sdk
+          EXPECTED_AAPT_CMDLINE_TOOLS_SHA256: ${{ vars.EXPECTED_AAPT_CMDLINE_TOOLS_SHA256 || '' }}
         run: bash .github/scripts/pipeline/install_aapt.sh
 
       - name: Restore resolved APK URLs
@@ -511,14 +522,15 @@ jobs:
         if: steps.local-apk.outputs.present != 'true'
         env:
           PLAYWRIGHT_CHROMIUM_DOWNLOAD_HOST: https://storage.googleapis.com/chrome-for-testing-public
+          EXPECTED_PLAYWRIGHT_CHROMIUM_SHA256: ${{ vars.EXPECTED_PLAYWRIGHT_CHROMIUM_SHA256 || '' }}
+          EXPECTED_PLAYWRIGHT_HEADLESS_SHA256: ${{ vars.EXPECTED_PLAYWRIGHT_HEADLESS_SHA256 || '' }}
         run: bash .github/scripts/pipeline/install_playwright.sh
 
       # Start CF solver only when we actually need to hit external APK sources
       - name: Start CF solver (on demand)
         if: steps.local-apk.outputs.present != 'true'
         run: |
-          docker run -d --name cf-solver -p 8000:8000 --shm-size=1g \
-            ghcr.io/sarperavci/cloudflarebypassforscraping:latest
+          docker run -d --name cf-solver -p 8000:8000 --shm-size=1g "$CF_SOLVER_IMAGE"
           for _ in $(seq 1 30); do
             if curl -sf http://localhost:8000/browsers >/dev/null 2>&1; then
               echo "CF solver is ready"

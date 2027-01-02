@@ -206,110 +206,13 @@ fi
 json_set_output patches_tag "$PATCH_TAG"
 
 # --- morphe-desktop.jar --------------------------------------------------
-
-# Always re-download the CLI jar (see download_morphe_tools.sh for the
-# full rationale: actions/cache@v5 only saves on miss, so a stale jar
-# cached from a previous cli-version persists across runs even when
-# cli-version resolves to a newer release). The check-versions job
-# already populates tools/; this re-downloads fresh inside each
-# build matrix entry so they all see exactly the jar for the
-# resolved CLI_VERSION.
-rm -f "$TOOLS_DIR/morphe-desktop.jar"
-# Releases <= v1.10.x shipped as morphe-cli-X.Y.Z-all.jar under the old
-# MorpheApp/morphe-cli repo. Current releases use morphe-desktop-*; accept
-# either name so legacy pins still resolve.
-gh_release_download "$CLI_REPO" "$CLI_VERSION" "morphe-desktop-*-all.jar" "$TOOLS_DIR" >/dev/null || true
-# Capture the exact asset name before the rename loop, so the
-# per-asset digest pulled from the GitHub release API matches the
-# bytes on disk verbatim.
-cli_asset_name=""
-for f in "$TOOLS_DIR"/morphe-desktop-*-all.jar "$TOOLS_DIR"/morphe-cli-*-all.jar; do
-  [ -f "$f" ] || continue
-  cli_asset_name="$(basename "$f")"
-  if [ "$f" != "$TOOLS_DIR/morphe-desktop.jar" ]; then
-    mv "$f" "$TOOLS_DIR/morphe-desktop.jar"
-    log "  moved $(basename "$f") -> morphe-desktop.jar"
-  fi
-  break
-done
-
-# Paranoia: confirm the downloaded jar matches CLI_VERSION before
-# downstream steps (which call list-versions / patch) try to use it.
-# `tr -d '\r'` strips a stray carriage return that the upstream JAR's
-# MANIFEST.MF sometimes ships with (it would otherwise survive
-# `head -n1` and break the string compare below, producing a spurious
-# "version mismatch" warning when both sides match).
-if [ -f "$TOOLS_DIR/morphe-desktop.jar" ]; then
-  actual_version="$(unzip -p "$TOOLS_DIR/morphe-desktop.jar" META-INF/MANIFEST.MF 2>/dev/null \
-    | grep '^Implementation-Version:' | sed 's/^Implementation-Version:[[:space:]]*//' \
-    | head -n1 | tr -d '\r' || true)"
-  expected_version="${CLI_VERSION#v}"
-  if [ -n "$actual_version" ] && [ "$actual_version" != "$expected_version" ]; then
-    log_warn "morphe-desktop.jar version mismatch: expected ${expected_version}, got ${actual_version}."
-  elif [ -n "$actual_version" ]; then
-    log "morphe-desktop.jar version confirmed: ${actual_version}"
-  fi
-
-  # SHA-256 verification. GitHub's release API exposes a per-asset
-  # digest that we treat as authoritative for this run — a CLI bump
-  # no longer fails the build on a stale manual pin. The pin in
-  # checksums/tools.sha256 stays as a tamper tripwire (mismatched
-  # pin vs. API digest means someone republished the asset). See
-  # docs/checksums.md and the matching block in
-  # download_morphe_tools.sh for the full contract.
-  api_sha=""
-  if [ -n "$cli_asset_name" ]; then
-    api_sha="$(gh_asset_sha256 "$CLI_REPO" "$CLI_VERSION" "$cli_asset_name" || true)"
-  fi
-  pinned_sha=""
-  if tools_sha_pinned "morphe-desktop.jar"; then
-    pinned_sha="$(tools_sha_lookup "morphe-desktop.jar")"
-  fi
-  actual_sha="$(sha256sum "$TOOLS_DIR/morphe-desktop.jar" | awk '{print $1}')"
-
-  if [ -n "$api_sha" ]; then
-    if [ "$actual_sha" != "$api_sha" ]; then
-      log_error "morphe-desktop.jar SHA-256 mismatch against upstream API digest. expected (from ${CLI_REPO}@${CLI_VERSION}): ${api_sha}, got: ${actual_sha}."
-      exit 1
-    fi
-    log "morphe-desktop.jar SHA-256 verified against upstream API digest (${api_sha})"
-    # Pin drift check: pin must agree with API *for the same CLI tag*,
-    # or someone has tampered with the asset. When the pin row carries
-    # a `# vX.Y.Z` annotation that names a *different* CLI release than
-    # the one we're downloading, the SHA mismatch is just a version
-    # bump we haven't refreshed the pin for yet — log a TODO marker
-    # and continue. Without the version annotation (or with one that
-    # does match), disagreement stays a hard fail.
-    if [ -n "$pinned_sha" ] && [ "$pinned_sha" != "$api_sha" ]; then
-      pinned_version_raw="$(tools_sha_pinned_version "morphe-desktop.jar" || true)"
-      pinned_version="${pinned_version_raw#v}"
-      if [ -n "$pinned_version_raw" ] && [ -n "$pinned_version" ] \
-          && [ "$pinned_version" != "$expected_version" ]; then
-        log "morphe-desktop.jar pin in checksums/tools.sha256 is for ${pinned_version_raw} but downloading v${expected_version}; treating as a CLI version bump (not a tamper signal). TODO(refresh-pin-morphe-desktop): update checksums/tools.sha256 to pin ${cli_asset_name} = ${api_sha}  # v${expected_version} so the next run can detect republish attacks."
-      else
-        log_error "morphe-desktop.jar pin in checksums/tools.sha256 disagrees with upstream API digest for ${CLI_VERSION}. pinned: ${pinned_sha}, API: ${api_sha}. This means the asset was republished under ${CLI_VERSION}; either refresh the pin or stop the workflow to investigate."
-        exit 1
-      fi
-    fi
-    if [ -z "$pinned_sha" ]; then
-      log "TODO(refresh-pin-morphe-desktop): API has no local pin to compare; update checksums/tools.sha256 to pin ${cli_asset_name} = ${api_sha} before the next CLI bump so subsequent runs can detect republish attacks."
-    fi
-  else
-    if [ -n "$pinned_sha" ]; then
-      if [ "$actual_sha" != "$pinned_sha" ]; then
-        log_error "morphe-desktop.jar SHA-256 mismatch: expected ${pinned_sha}, got ${actual_sha}."
-        exit 1
-      fi
-      log "morphe-desktop.jar SHA-256 verified (manifest pin; no upstream digest available)"
-    else
-      log "morphe-desktop.jar SHA-256 not verified (no upstream digest, no manifest pin)"
-    fi
-  fi
-fi
+# Always re-download fresh using the shared helper in lib/checksums.sh.
+fetch_and_verify_cli_jar "$CLI_REPO" "$CLI_VERSION" "$TOOLS_DIR" "false"
 
 # --- APKEditor ----------------------------------------------------------
-
-APKEDITOR_TAG="V1.4.9"
+# Override with APKEDITOR_TAG env var, or derive from checksums/tools.sha256.
+APKEDITOR_TAG="${APKEDITOR_TAG:-$(tools_sha_pinned_version "APKEditor.jar" || true)}"
+APKEDITOR_TAG="${APKEDITOR_TAG:-V1.4.9}"
 # Pick the canonical APKEditor-<version>.jar asset by name. The
 # `endswith(".jar") | head -n1` form we used previously was
 # order-dependent: if a release ever shipped both `APKEditor-X.Y.Z.jar`

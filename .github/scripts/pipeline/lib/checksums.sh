@@ -112,3 +112,94 @@ tools_sha_pinned_version() {
   )"
   printf '%s' "$row_ver"
 }
+
+# ---------------------------------------------------------------------------
+# fetch_and_verify_cli_jar <cli_repo> <cli_tag> <tools_dir> [warn_if_missing]
+#
+# Shared downloader and verifier for morphe-desktop.jar (used by both
+# download_morphe_tools.sh and fetch_morphe_tools.sh).
+# Always deletes any stale jar first, downloads fresh from GitHub Releases,
+# checks MANIFEST.MF Implementation-Version, verifies SHA-256 against the
+# GitHub release API digest (falling back to checksums/tools.sha256), and
+# flags same-tag pin drift as a hard failure.
+# ---------------------------------------------------------------------------
+fetch_and_verify_cli_jar() {
+  local cli_repo="$1" cli_tag="$2" tools_dir="$3" warn_if_missing="${4:-false}"
+  local cli_asset_name="" f actual_version expected_version
+  local api_sha="" pinned_sha="" actual_sha="" pinned_version_raw="" pinned_version=""
+
+  rm -f "$tools_dir/morphe-desktop.jar"
+  # Releases <= v1.10.x shipped as morphe-cli-X.Y.Z-all.jar; accept either name.
+  gh_release_download "$cli_repo" "$cli_tag" "morphe-desktop-*-all.jar" "$tools_dir" >/dev/null || true
+
+  for f in "$tools_dir"/morphe-desktop-*-all.jar "$tools_dir"/morphe-cli-*-all.jar; do
+    [ -f "$f" ] || continue
+    cli_asset_name="$(basename "$f")"
+    if [ "$f" != "$tools_dir/morphe-desktop.jar" ]; then
+      mv "$f" "$tools_dir/morphe-desktop.jar"
+      log "  moved $(basename "$f") -> morphe-desktop.jar"
+    fi
+    break
+  done
+
+  if [ ! -f "$tools_dir/morphe-desktop.jar" ]; then
+    if [ "$warn_if_missing" = "true" ]; then
+      log_warn "morphe-desktop.jar not found; downstream APK version resolution will be skipped."
+    fi
+    return 0
+  fi
+
+  # Strip trailing CRLF from upstream MANIFEST.MF before version comparison.
+  actual_version="$(unzip -p "$tools_dir/morphe-desktop.jar" META-INF/MANIFEST.MF 2>/dev/null \
+    | grep '^Implementation-Version:' | sed 's/^Implementation-Version:[[:space:]]*//' \
+    | head -n1 | tr -d '\r' || true)"
+  expected_version="${cli_tag#v}"
+  if [ -n "$actual_version" ] && [ "$actual_version" != "$expected_version" ]; then
+    log_warn "morphe-desktop.jar version mismatch: expected ${expected_version}, got ${actual_version}."
+  elif [ -n "$actual_version" ]; then
+    log "morphe-desktop.jar version confirmed: ${actual_version}"
+  fi
+
+  # SHA-256 verification: API digest is primary; local manifest pin is tamper tripwire.
+  if [ -n "$cli_asset_name" ]; then
+    api_sha="$(gh_asset_sha256 "$cli_repo" "$cli_tag" "$cli_asset_name" || true)"
+  fi
+  if tools_sha_pinned "morphe-desktop.jar"; then
+    pinned_sha="$(tools_sha_lookup "morphe-desktop.jar")"
+  fi
+  actual_sha="$(sha256sum "$tools_dir/morphe-desktop.jar" | awk '{print $1}')"
+
+  if [ -n "$api_sha" ]; then
+    if [ "$actual_sha" != "$api_sha" ]; then
+      log_error "morphe-desktop.jar SHA-256 mismatch against upstream API digest. expected (from ${cli_repo}@${cli_tag}): ${api_sha}, got: ${actual_sha}."
+      return 1
+    fi
+    log "morphe-desktop.jar SHA-256 verified against upstream API digest (${api_sha})"
+
+    if [ -n "$pinned_sha" ] && [ "$pinned_sha" != "$api_sha" ]; then
+      pinned_version_raw="$(tools_sha_pinned_version "morphe-desktop.jar" || true)"
+      pinned_version="${pinned_version_raw#v}"
+      if [ -n "$pinned_version_raw" ] && [ -n "$pinned_version" ] \
+          && [ "$pinned_version" != "$expected_version" ]; then
+        log "morphe-desktop.jar pin in checksums/tools.sha256 is for ${pinned_version_raw} but downloading v${expected_version}; treating as a CLI version bump (not a tamper signal). TODO(refresh-pin-morphe-desktop): update checksums/tools.sha256 to pin ${cli_asset_name} = ${api_sha}  # v${expected_version} so the next run can detect republish attacks."
+      else
+        log_error "morphe-desktop.jar pin in checksums/tools.sha256 disagrees with upstream API digest for ${cli_tag}. pinned: ${pinned_sha}, API: ${api_sha}. This means the asset was republished under ${cli_tag}; either refresh the pin or stop the workflow to investigate."
+        return 1
+      fi
+    fi
+    if [ -z "$pinned_sha" ]; then
+      log "TODO(refresh-pin-morphe-desktop): API has no local pin to compare; update checksums/tools.sha256 to pin ${cli_asset_name} = ${api_sha} before the next CLI bump so subsequent runs can detect republish attacks."
+    fi
+    return 0
+  fi
+
+  if [ -n "$pinned_sha" ]; then
+    if [ "$actual_sha" != "$pinned_sha" ]; then
+      log_error "morphe-desktop.jar SHA-256 mismatch: expected ${pinned_sha}, got ${actual_sha}."
+      return 1
+    fi
+    log "morphe-desktop.jar SHA-256 verified (manifest pin; no upstream digest available)"
+  else
+    log "morphe-desktop.jar SHA-256 not verified (no upstream digest, no manifest pin)"
+  fi
+}

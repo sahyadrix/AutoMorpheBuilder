@@ -457,7 +457,7 @@ describe('CLI integration --check mode', () => {
       }
 
       // Confirm `--check` validates against the fork recorded inside README.md (not upstream).
-      expect(run('nxn94/AutoMorpheBuilder', '--check')).toContain('up to date');
+      expect(run('sahyadrix/AutoMorpheBuilder', '--check')).toContain('up to date');
       // Confirm regenerating with an empty GITHUB_REPOSITORY preserves the recorded fork.
       run('');
       expect(fs.readFileSync(path.join(root, 'README.md'), 'utf8')).toBe(readme);
