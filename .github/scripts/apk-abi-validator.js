@@ -118,14 +118,23 @@ if (!preferredArch) return;
       return;
     }
     const inner = fs.readdirSync(tmpDir).filter((f) => f.toLowerCase().endsWith('.apk'));
-    if (inner.length > 0 && inner.every((apk) => listApkAbis(path.join(tmpDir, apk), limits).length === 0)) return;
+    const foundAbis = new Set();
+    let hasAnyNativeLibs = false;
     for (const apk of inner) {
       if (limits.expired?.()) return; // the caller rejects anything past its end time
-      if (apkHasNativeLibsForArch(path.join(tmpDir, apk), preferredArch, limits)) return;
+      const apkPath = path.join(tmpDir, apk);
+      const abis = listApkAbis(apkPath, limits);
+      if (abis.length > 0) hasAnyNativeLibs = true;
+      for (const abi of abis) foundAbis.add(abi);
+      if (apkHasNativeLibsForArch(apkPath, preferredArch, limits)) return;
     }
+    if (inner.length > 0 && !hasAnyNativeLibs) return;
+    const foundSuffix = foundAbis.size > 0
+      ? ` (found: ${[...foundAbis].sort().join(', ')})`
+      : '';
     throw abiError(
       `Downloaded bundle ${path.basename(filePath)} has no split containing ` +
-      `lib/${preferredArch}/*.so. Falling back to next download source.`,
+      `lib/${preferredArch}/*.so${foundSuffix}. Falling back to next download source.`,
     );
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ }

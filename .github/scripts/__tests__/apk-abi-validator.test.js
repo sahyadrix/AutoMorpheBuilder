@@ -205,7 +205,7 @@ describe('validateDownloadedApkAbi', () => {
     expect(head[0]).toBe(0x50);
     expect(head[1]).toBe(0x4b);
 
-    expect(() => validateDownloadedApkAbi(xapk, 'arm64-v8a')).toThrow(/no split containing.*arm64-v8a/);
+    expect(() => validateDownloadedApkAbi(xapk, 'arm64-v8a')).toThrow(/no split containing.*arm64-v8a.*\(found: armeabi-v7a\)/);
   });
 });
 

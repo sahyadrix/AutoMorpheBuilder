@@ -1277,6 +1277,7 @@ async function downloadWithApkeep(packageId, version, outputDir, opts = {}) {
   console.error(`[apkeep] Requesting specific version ${version}...`);
   let apkeepSucceeded = false;
   let apkPath = null;
+  let abiMismatchError = null;
   try {
     await runCommand('apkeep', ['-a', `${packageId}@${versionArg}`, '-d', 'apk-pure', outputDir], {
       timeout: TIMEOUTS.apkeepDownload,
@@ -1311,6 +1312,7 @@ async function downloadWithApkeep(packageId, version, outputDir, opts = {}) {
           validateDownloadedApkAbi(apkPath, preferredArchForApkeep);
         } catch (abiErr) {
           try { fs.unlinkSync(apkPath); } catch { /* best-effort */ }
+          if (abiErr && abiErr.code === ABI_MISMATCH) abiMismatchError = abiErr;
           throw abiErr;
         }
 
@@ -1324,6 +1326,9 @@ async function downloadWithApkeep(packageId, version, outputDir, opts = {}) {
   }
 
   if (!apkeepSucceeded) {
+    // Preserve ABI_MISMATCH so callers know the version exists on APKPure
+    // and can probe remaining variants instead of treating it as absent.
+    if (abiMismatchError) throw abiMismatchError;
     throw new Error(`APKPure does not have ${packageId}@${version} - version not available`);
   }
 
@@ -1930,7 +1935,7 @@ async function download(packageId, version, outputDir, opts = {}) {
       console.error(`[apkeep] Attempting download for ${packageId} v${version}`);
       try {
         const result = await withSourceTimeout(
-          downloadWithApkeep(packageId, version, outputDir),
+          downloadWithApkeep(packageId, version, outputDir, opts),
           attemptBudget(),
           'apkeep',
         );
@@ -1942,6 +1947,22 @@ async function download(packageId, version, outputDir, opts = {}) {
       } catch (e) {
         console.error(`[apkeep] Failed: ${e.message}`);
         lastError = e;
+        if (e.code === ABI_MISMATCH && !triedApkpureVariants) {
+          triedApkpureVariants = true;
+          const other = await tryOtherApkpureVariants(
+            packageId,
+            version,
+            outputDir,
+            [...rejectedUrls],
+            opts,
+            acceptMinSdk,
+            remainingMs(),
+          );
+          if (other) {
+            remember(other.url, 'apkeep');
+            return other.result;
+          }
+        }
       }
     } else if (sourceKey === 'uptodown') {
       console.error(`[uptodown] Attempting fallback download for ${packageId} v${version}`);

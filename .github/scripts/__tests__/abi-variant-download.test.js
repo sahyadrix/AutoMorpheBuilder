@@ -185,3 +185,34 @@ test('other download failures are still retried', async () => {
   expect(result.success).toBe(true);
   expect(fetched).toEqual([BIG, BIG]);
 });
+
+test('Step 6 apkeep fallback probes other APKPure variants on ABI_MISMATCH', async () => {
+  mockWrongArch = new Set([SMALL, 'apkeep-default']);
+  const apkeepWritesWrongArch = jest.fn((_cmd, args) => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    const out = args.at(-1);
+    setImmediate(() => {
+      const dest = path.join(out, `${PKG}@${VER}.apk`);
+      fs.writeFileSync(dest, fs.readFileSync(placeholder));
+      mockCurrent = 'apkeep-default';
+      child.emit('close', 0);
+    });
+    return child;
+  });
+  const result = await download(PKG, VER, outDir, {
+    ...options({
+      apkeep: async () => { throw new Error('parallel apkeep failed'); },
+      apkmirrorApi: async () => { throw new Error('none'); },
+      apkmirror: async () => { throw new Error('none'); },
+    }),
+    execFileImpl: apkeepWritesWrongArch,
+    sourceSharding: false,
+    skipSources: ['apkmirror', 'uptodown', 'apkcombo', 'apkcube'],
+  });
+  expect(result.success).toBe(true);
+  expect(apkeepWritesWrongArch).toHaveBeenCalledTimes(1);
+  expect(fetched).toEqual([SMALL, MID]);
+  expect(cachedUrl()).toBe(MID);
+});
