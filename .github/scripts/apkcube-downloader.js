@@ -428,6 +428,111 @@ function extractFinalDownloadUrl(html) {
   return '';
 }
 
+// ---------------------------------------------------------------------------
+// 4b. Playwright Fallback for JS-Generated Download Links
+// ---------------------------------------------------------------------------
+
+/** @constant {number} Timeout (ms) for Playwright dynamic link interception. */
+const PLAYWRIGHT_TIMEOUT_MS = 25_000;
+
+/**
+ * Intercept a dynamically generated APKCube download URL (e.g. expiring
+ * `files.apkcf.com/f/...` signed links) by loading the `/download?version=...`
+ * page in headless Chromium and watching network requests, redirects,
+ * download events, and rendered DOM.
+ *
+ * @param {string} downloadUrl APKCube version download page URL.
+ * @param {object} [opts={}]
+ * @param {object} [opts.chromiumImpl] Optional Playwright chromium override for unit tests.
+ * @param {number} [opts.timeoutMs=PLAYWRIGHT_TIMEOUT_MS] Max time to wait for a signed link.
+ * @returns {Promise<string>} Intercepted download URL, or `''` if none appeared.
+ */
+async function resolveDownloadUrlViaPlaywright(downloadUrl, opts = {}) {
+  const timeoutMs = opts.timeoutMs || PLAYWRIGHT_TIMEOUT_MS;
+  const chromium = opts.chromiumImpl || require('playwright').chromium;
+  const ua = getImpersonateTargets()[0]?.userAgent || FALLBACK_USER_AGENT;
+
+  let browser = null;
+  let capturedUrl = '';
+  const captureIfValid = (candidate) => {
+    if (!capturedUrl && candidate && isArchiveDownloadUrl(String(candidate))) {
+      capturedUrl = String(candidate);
+    }
+  };
+
+  try {
+    browser = await chromium.launch({
+      headless: true,
+      channel: 'chromium',
+      args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
+        '--disable-blink-features=AutomationControlled',
+      ],
+    });
+
+    const context = await browser.newContext({
+      userAgent: ua,
+      locale: 'en-US',
+      acceptDownloads: true,
+    });
+    const page = await context.newPage();
+
+    // Watch outgoing requests, redirect responses, and native download events.
+    page.on('request', (req) => captureIfValid(req?.url?.()));
+    page.on('response', (res) => {
+      captureIfValid(res?.url?.());
+      const loc = res?.headers?.()?.location;
+      if (loc) captureIfValid(toAbsoluteUrl(String(loc)));
+    });
+    page.on('download', (dl) => captureIfValid(dl?.url?.()));
+
+    console.error(`[apkcube-pw] Opening version download page: ${downloadUrl}`);
+    await page.goto(downloadUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
+
+    const deadline = Date.now() + timeoutMs;
+    let clickedDownload = false;
+
+    while (!capturedUrl && Date.now() < deadline) {
+      // Check rendered DOM in case JS injected a static anchor without auto-downloading.
+      try {
+        const renderedHtml = await page.content();
+        captureIfValid(extractFinalDownloadUrl(renderedHtml));
+      } catch { /* page may be navigating */ }
+      if (capturedUrl) break;
+
+      // Once rendered, click a visible download button/link if present (ignoring social/store links).
+      if (!clickedDownload) {
+        clickedDownload = true;
+        try {
+          const btn = page.locator('button, a').filter({ hasText: /\bdownload\b/i }).first();
+          if (await btn.count() > 0) {
+            const href = String((await btn.getAttribute('href').catch(() => '')) || '');
+            if (!/play\.google\.com|t\.me\/|x\.com\/|twitter\.com\//i.test(href)) {
+              await btn.click({ timeout: 3000 }).catch(() => {});
+            }
+          }
+        } catch { /* best-effort trigger */ }
+      }
+
+      await page.waitForTimeout(500);
+    }
+
+    if (capturedUrl) {
+      console.error(`[apkcube-pw] Intercepted download URL: ${capturedUrl}`);
+    }
+    return capturedUrl;
+  } catch (err) {
+    console.error(`[apkcube-pw] Fallback failed: ${err?.message || err}`);
+    return '';
+  } finally {
+    if (browser) {
+      try { await browser.close(); } catch { /* ignore */ }
+    }
+  }
+}
+
 /**
  * Resolve a direct APKCube download URL for the exact `version` of `packageId`.
  *
@@ -497,7 +602,15 @@ async function resolveApkcubeUrl(packageId, version) {
   // Step 3: Follow the version download page to extract the final signed archive link.
   console.error(`[apkcube] Version page: ${downloadUrl}`);
   const pageHtml = await fetchHtml(downloadUrl);
-  const finalUrl = extractFinalDownloadUrl(pageHtml);
+  let finalUrl = extractFinalDownloadUrl(pageHtml);
+
+  // Step 4: If the static HTML has no archive link, APKCube likely generates
+  // the signed `files.apkcf.com/f/...` URL via client-side JavaScript.
+  if (!finalUrl) {
+    console.error(`[apkcube] No static download link on ${downloadUrl}; trying Playwright fallback...`);
+    finalUrl = await resolveDownloadUrlViaPlaywright(downloadUrl);
+  }
+
   if (!finalUrl) {
     // Log safe anchor host/path hints (never query tokens) to speed up debugging layout shifts.
     try {
@@ -553,6 +666,7 @@ module.exports = {
   parseSearchBaseUrl,
   findVersionDownloadUrl,
   extractFinalDownloadUrl,
+  resolveDownloadUrlViaPlaywright,
   discoverApkcubeUrl,
   resolveApkcubeUrl,
 };

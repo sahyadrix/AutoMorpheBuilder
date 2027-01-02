@@ -20,6 +20,7 @@ const {
   parseSearchBaseUrl,
   findVersionDownloadUrl,
   extractFinalDownloadUrl,
+  resolveDownloadUrlViaPlaywright,
 } = require('../apkcube-downloader');
 
 describe('apkcube-downloader', () => {
@@ -86,5 +87,37 @@ describe('apkcube-downloader', () => {
     expect(extractFinalDownloadUrl('<a href="https://icons.apkcube.com/app.apk">Icon</a>'))
       .toBe('');
     expect(extractFinalDownloadUrl('<html><body>No link</body></html>')).toBe('');
+  });
+
+  test('resolveDownloadUrlViaPlaywright intercepts JS-generated files.apkcf.com links', async () => {
+    const signedUrl = 'https://files.apkcf.com/f/uGvIl1tpz-jmtAVueGehqZsOS7kOgQBNNE2ddjtS9YvtEKN_CN099Q?e=1798904058&d=attachment%3B+filename%3D%22NotiAlarm_1.3.56_apkcube.apks%22';
+    const listeners = {};
+    const closeMock = jest.fn(async () => {});
+    const fakePage = {
+      on: jest.fn((event, cb) => { listeners[event] = cb; }),
+      goto: jest.fn(async () => {
+        // Simulate client-side JS requesting the expiring CDN URL after page load.
+        if (listeners.request) listeners.request({ url: () => signedUrl });
+      }),
+      content: jest.fn(async () => '<html><body><a href="https://play.google.com/store/apps/details">Play</a></body></html>'),
+      locator: jest.fn(() => ({
+        filter: () => ({ first: () => ({ count: async () => 0 }) }),
+      })),
+      waitForTimeout: jest.fn(async () => {}),
+    };
+    const fakeChromium = {
+      launch: jest.fn(async () => ({
+        newContext: async () => ({ newPage: async () => fakePage }),
+        close: closeMock,
+      })),
+    };
+
+    const intercepted = await resolveDownloadUrlViaPlaywright(
+      'https://apkcube.com/notialarm-smart-alert-filter/com.soosu.notialarm/download?version=1.3.56',
+      { chromiumImpl: fakeChromium, timeoutMs: 2000 },
+    );
+
+    expect(intercepted).toBe(signedUrl);
+    expect(closeMock).toHaveBeenCalledTimes(1);
   });
 });
