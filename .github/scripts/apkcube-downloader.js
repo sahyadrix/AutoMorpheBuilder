@@ -479,17 +479,52 @@ async function resolveDownloadUrlViaPlaywright(downloadUrl, opts = {}) {
     });
     const page = await context.newPage();
 
+    // Track non-asset external requests (origin + pathname only, never query tokens)
+    // so timeouts immediately reveal any unexpected CDN or API endpoint.
+    const requestHints = new Set();
+    const recordRequestHint = (rawUrl) => {
+      if (requestHints.size >= 6 || !rawUrl) return;
+      try {
+        const u = new URL(String(rawUrl));
+        if (!/^https?:$/i.test(u.protocol)) return;
+        if (u.origin === APKCUBE_ORIGIN) return;
+        if (/^icons\.|fonts\.|googleapis\.com|gstatic\.com|cloudflareinsights\.com|doubleclick\.net|googlesyndication\.com/i.test(u.hostname)) {
+          return;
+        }
+        requestHints.add(`${u.origin}${u.pathname}`);
+      } catch { /* ignore malformed URL */ }
+    };
+
     // Watch outgoing requests, redirect responses, and native download events.
-    page.on('request', (req) => captureIfValid(req?.url?.()));
+    page.on('request', (req) => {
+      const url = req?.url?.();
+      captureIfValid(url);
+      recordRequestHint(url);
+    });
     page.on('response', (res) => {
       captureIfValid(res?.url?.());
       const loc = res?.headers?.()?.location;
-      if (loc) captureIfValid(toAbsoluteUrl(String(loc)));
+      if (loc) {
+        const abs = toAbsoluteUrl(String(loc));
+        captureIfValid(abs);
+        recordRequestHint(abs);
+      }
     });
     page.on('download', (dl) => captureIfValid(dl?.url?.()));
 
     console.error(`[apkcube-pw] Opening version download page: ${downloadUrl}`);
     await page.goto(downloadUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
+
+    try {
+      const title = typeof page.title === 'function' ? String(await page.title()).trim() : '';
+      const rawCurrent = typeof page.url === 'function' ? String(page.url()) : downloadUrl;
+      let safeCurrent = rawCurrent;
+      try {
+        const u = new URL(rawCurrent);
+        safeCurrent = `${u.origin}${u.pathname}`;
+      } catch { /* keep raw */ }
+      console.error(`[apkcube-pw] Loaded "${title}" at ${safeCurrent}`);
+    } catch { /* best-effort diagnostic */ }
 
     const deadline = Date.now() + timeoutMs;
     let clickedDownload = false;
@@ -502,18 +537,33 @@ async function resolveDownloadUrlViaPlaywright(downloadUrl, opts = {}) {
       } catch { /* page may be navigating */ }
       if (capturedUrl) break;
 
-      // Once rendered, click a visible download button/link if present (ignoring social/store links).
+      // Retry finding a visible, enabled download control outside header/nav/footer
+      // until one is actually clicked (handles delayed JS render & countdown timers).
       if (!clickedDownload) {
-        clickedDownload = true;
-        try {
-          const btn = page.locator('button, a').filter({ hasText: /\bdownload\b/i }).first();
-          if (await btn.count() > 0) {
+        const selectors = [
+          'main button, main a',
+          'button:not(header button):not(nav button):not(footer button), a:not(header a):not(nav a):not(footer a)',
+        ];
+        for (const selector of selectors) {
+          if (clickedDownload) break;
+          try {
+            const btn = page
+              .locator(selector)
+              .filter({ hasText: /\b(?:start download|download (?:apk|apks|xapk|now|file)|download)\b/i })
+              .first();
+            if ((await btn.count()) === 0) continue;
+            if (typeof btn.isVisible === 'function' && !(await btn.isVisible().catch(() => true))) continue;
+            if (typeof btn.isDisabled === 'function' && (await btn.isDisabled().catch(() => false))) continue;
             const href = String((await btn.getAttribute('href').catch(() => '')) || '');
-            if (!/play\.google\.com|t\.me\/|x\.com\/|twitter\.com\//i.test(href)) {
-              await btn.click({ timeout: 3000 }).catch(() => {});
-            }
-          }
-        } catch { /* best-effort trigger */ }
+            if (/play\.google\.com|t\.me\/|x\.com\/|twitter\.com\//i.test(href)) continue;
+            const label = typeof btn.innerText === 'function'
+              ? String(await btn.innerText().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 60)
+              : '';
+            await btn.click({ timeout: 3000 });
+            clickedDownload = true;
+            console.error(`[apkcube-pw] Clicked download control${label ? `: "${label}"` : ''}`);
+          } catch { /* wait and retry on next poll tick */ }
+        }
       }
 
       await page.waitForTimeout(500);
@@ -521,6 +571,10 @@ async function resolveDownloadUrlViaPlaywright(downloadUrl, opts = {}) {
 
     if (capturedUrl) {
       console.error(`[apkcube-pw] Intercepted download URL: ${capturedUrl}`);
+    } else if (requestHints.size > 0) {
+      console.error(`[apkcube-pw] Timed out (clicked=${clickedDownload}); external request hints: ${[...requestHints].join(', ')}`);
+    } else {
+      console.error(`[apkcube-pw] Timed out (clicked=${clickedDownload}); no external download requests observed.`);
     }
     return capturedUrl;
   } catch (err) {

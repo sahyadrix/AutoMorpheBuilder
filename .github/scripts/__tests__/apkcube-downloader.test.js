@@ -120,4 +120,51 @@ describe('apkcube-downloader', () => {
     expect(intercepted).toBe(signedUrl);
     expect(closeMock).toHaveBeenCalledTimes(1);
   });
+
+  test('resolveDownloadUrlViaPlaywright retries until delayed main download button is enabled and clicked', async () => {
+    const signedUrl = 'https://files.apkcf.com/f/delayedToken1234567890?e=1798904058&d=attachment%3B+filename%3D%22NotiAlarm_1.3.56.apks%22';
+    const listeners = {};
+    const closeMock = jest.fn(async () => {});
+    const clickMock = jest.fn(async () => {
+      if (listeners.request) listeners.request({ url: () => signedUrl });
+    });
+    let polls = 0;
+
+    const fakePage = {
+      on: jest.fn((event, cb) => { listeners[event] = cb; }),
+      goto: jest.fn(async () => {}),
+      title: jest.fn(async () => 'Download NotiAlarm'),
+      url: jest.fn(() => 'https://apkcube.com/notialarm-smart-alert-filter/com.soosu.notialarm/download?version=1.3.56'),
+      content: jest.fn(async () => '<html><body><main></main></body></html>'),
+      locator: jest.fn((selector) => ({
+        filter: () => ({
+          first: () => ({
+            count: async () => (selector === 'main button, main a' ? 1 : 0),
+            isVisible: async () => true,
+            isDisabled: async () => polls < 2,
+            getAttribute: async () => '',
+            innerText: async () => 'Start Download',
+            click: clickMock,
+          }),
+        }),
+      })),
+      waitForTimeout: jest.fn(async () => { polls += 1; }),
+    };
+
+    const fakeChromium = {
+      launch: jest.fn(async () => ({
+        newContext: async () => ({ newPage: async () => fakePage }),
+        close: closeMock,
+      })),
+    };
+
+    const intercepted = await resolveDownloadUrlViaPlaywright(
+      'https://apkcube.com/notialarm-smart-alert-filter/com.soosu.notialarm/download?version=1.3.56',
+      { chromiumImpl: fakeChromium, timeoutMs: 3000 },
+    );
+
+    expect(clickMock).toHaveBeenCalledTimes(1);
+    expect(intercepted).toBe(signedUrl);
+    expect(closeMock).toHaveBeenCalledTimes(1);
+  });
 });
