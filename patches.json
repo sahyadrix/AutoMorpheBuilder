@@ -1113,7 +1113,7 @@
       "Brave Origin": true,
       "Change version code": true,
       "Choose long-press menu entries": true,
-      "Custom new tab wallpaper": true,
+      "Custom new tab wallpaper": false,
       "DNS filter": true,
       "Disable ads": true,
       "Disable telemetry": true,
