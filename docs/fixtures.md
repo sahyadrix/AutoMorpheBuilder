@@ -2,6 +2,11 @@
 
 Sanitized HTML, JSON, and other upstream-response samples live under `test/fixtures/`. They are used by the Jest suite to exercise parsers, resolvers, and rankers without hitting the network.
 
+- `test/fixtures/api/`, `apk-metadata/`, `apkmirror/`: sanitized API/HTML/badging samples.
+- `test/fixtures/fixture-tools/`: offline mock `aapt`, `apkeep`, `apkeep-fail`, and `parse-apkmirror.js` helpers.
+- `test/fixtures/fetch-null-universal.cjs`: static `NODE_OPTIONS` fetch preload kept outside `__tests__` discovery.
+- Patch-metadata fixtures live separately under `.github/scripts/__tests__/fixtures/patch-metadata/`.
+
 ## Source
 
 Every fixture must have a header comment with:

@@ -366,9 +366,18 @@ function extractFinalDownloadUrl(html) {
   if (metaMatch && metaMatch[1]) return toAbsoluteUrl(metaMatch[1].trim());
 
   // 4. Inline script/JSON URL ending in an archive extension (unescape JSON slashes first).
+  // Require a path/URL boundary after the extension so hostnames like `https://icons.apkcube.com/...`
+  // never falsely match `https://icons.apk`.
   const unescaped = raw.replace(/\\\//g, '/');
-  const scriptMatch = unescaped.match(/https?:\/\/[^"'\s<>\\)]+?\.(?:xapk|apkm|apks|apk)(?:\?[^"'\s<>\\)]*)?/i);
-  if (scriptMatch) return scriptMatch[0];
+  const scriptRegex = /https?:\/\/[^"'\s<>\\)]+?\.(?:xapk|apkm|apks|apk)(?:\?[^"'\s<>\\),]*)?(?=$|["'\s<>\\),])/gi;
+  let scriptMatch;
+  while ((scriptMatch = scriptRegex.exec(unescaped)) !== null) {
+    const candidate = scriptMatch[0];
+    try {
+      const u = new URL(candidate);
+      if (/\.(?:xapk|apkm|apks|apk)$/i.test(u.pathname)) return candidate;
+    } catch { /* skip malformed candidate */ }
+  }
 
   return '';
 }

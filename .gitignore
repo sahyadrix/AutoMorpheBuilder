@@ -15,10 +15,18 @@ tools/
 apps/
 out/
 
-# Local development
+# Workflow scratch & downloaded artifact dirs (generated locally/in CI)
+out-signers/
+out-overrides/
+new-signers/
+source-overrides/
+apks/
+
+# Local development & temp files
 .env
 .env.local
-.DS_Store
+*.tmp
+*.log
 *.swp
 *.swo
 *~
@@ -27,10 +35,11 @@ out/
 *.iml
 .eslintcache
 
-# macOS
+# OS metadata
 .DS_Store
 .AppleDouble
 .LSOverride
+Thumbs.db
 
 # IDE
 *.sublime-workspace
@@ -42,9 +51,7 @@ dist/
 build/
 coverage/
 
-# AI
+# AI / editor state
 .claude/
 CLAUDE.md
-
-# OpenCode state
 .omo/

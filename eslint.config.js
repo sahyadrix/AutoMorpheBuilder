@@ -17,6 +17,7 @@ module.exports = [
       '.github/scripts/**/*.js',
       'scripts/**/*.js',
       'src/**/*.js',
+      'test/**/*.js',
     ],
     languageOptions: {
       ecmaVersion: 2024,
@@ -70,6 +71,7 @@ module.exports = [
     files: [
       '.github/scripts/__tests__/**/*.js',
       'src/**/__tests__/**/*.js',
+      'test/__tests__/**/*.js',
     ],
     languageOptions: {
       globals: {

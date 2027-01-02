@@ -74,6 +74,9 @@ describe('apkcube-downloader', () => {
       .toBe('https://cdn.example/meta.apk');
     expect(extractFinalDownloadUrl('<script>const u = "https:\\/\\/cdn.example\\/pkg.apks?sig=abc";</script>'))
       .toBe('https://cdn.example/pkg.apks?sig=abc');
+    // Must not falsely match hostname prefixes like `https://icons.apk` from `icons.apkcube.com`.
+    expect(extractFinalDownloadUrl('<script>const icon = "https://icons.apkcube.com/app.png";</script>'))
+      .toBe('');
     expect(extractFinalDownloadUrl('<html><body>No link</body></html>')).toBe('');
   });
 });

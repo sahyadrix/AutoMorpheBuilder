@@ -1,10 +1,7 @@
 // test/__tests__/rank-candidates.test.js
 //
 // Behavioural coverage for src/apk/rank-candidates.js — the
-// candidate-object ranking API introduced in PR 5b. This suite lives
-// under test/ (not .github/scripts/__tests__/) so it can exercise the
-// src/ tree without being pulled into the ESLint scope that wraps the
-// workflow scripts.
+// candidate-object ranking API.
 
 'use strict';
 
@@ -126,7 +123,7 @@ describe('rank-candidates/selectCandidate', () => {
 });
 
 describe('rank-candidates/scoreCandidate', () => {
-  test('returns 0 for an unknown-architecture candidate when no preference matches', () => {
+  test('scores 700 (dpi + format + version match) for unknown architecture', () => {
     const noPreference = { ...preference, preferredArchitecture: 'arm64-v8a' };
     const candidate = makeCandidate({ architecture: 'unknown' });
     // architecture='unknown' → 0 (ARCHITECTURE_SCORE), preferredArch
