@@ -79,6 +79,7 @@ describe('parallelResolveSources skip hints', () => {
         apkeep: async () => { called.push('apkeep'); return { url: 'https://apkpure.example/a.apk' }; },
         uptodown: async () => { called.push('uptodown'); return { url: 'https://uptodown.example/a.apk' }; },
         apkcombo: async () => { called.push('apkcombo'); return { url: 'https://apkcombo.example/a.apk' }; },
+        apkcube: async () => { called.push('apkcube'); return { url: 'https://apkcube.example/a.apk' }; },
       },
     });
 
@@ -91,13 +92,14 @@ describe('parallelResolveSources skip hints', () => {
   test('ignores skip hints if they would exclude every eligible source', async () => {
     const result = await parallelResolveSources('com.example.app', '1.0.0', {
       sourceSharding: false,
-      skipSources: ['apkmirror-api', 'apkmirror', 'apkeep', 'uptodown', 'apkcombo'],
+      skipSources: ['apkmirror-api', 'apkmirror', 'apkeep', 'uptodown', 'apkcombo', 'apkcube'],
       sourceResolvers: {
         apkmirrorApi: async () => { throw new Error('miss'); },
         apkmirror: async () => { throw new Error('miss'); },
         apkeep: async () => { throw new Error('miss'); },
         uptodown: async () => ({ url: 'https://uptodown.example/saved.apk' }),
         apkcombo: async () => { throw new Error('miss'); },
+        apkcube: async () => { throw new Error('miss'); },
       },
     });
 

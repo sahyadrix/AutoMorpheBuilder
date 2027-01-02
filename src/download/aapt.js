@@ -191,5 +191,6 @@ function validateApkVersion(apkPath, expectedVersion, opts = {}) {
 module.exports = {
   parseVersionFromBadging,
   parsePackageNameFromBadging,
+  findAaptCandidates,
   validateApkVersion,
 };
