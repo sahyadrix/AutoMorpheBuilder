@@ -6,7 +6,7 @@
  * Features:
  *   - Defaults to `sahyadrix/AutoMorpheBuilder@main`.
  *   - Schema-aware `config.json` editor supporting `apkmirror_path`,
- *     `apkpure_url`, `uptodown_url`, and `apkcombo_url`.
+ *     `apkpure_url`, `uptodown_url`, `apkcombo_url`, and `apkcube_url`.
  *   - Live upstream `patches-list.json` inspector with conflict guards and
  *     1-click "Pin MicroG 8".
  *   - Zero-backend fine-grained PAT sign-in + single atomic dual-file commit

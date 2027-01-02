@@ -8,7 +8,7 @@
  *
  * Discovery order (consistent across all four fallback sources):
  *   1. Explicit optional `config.json` override (`apkmirror_path`,
- *      `apkpure_url`, `uptodown_url`, `apkcombo_url`).
+ *      `apkpure_url`, `uptodown_url`, `apkcombo_url`, `apkcube_url`).
  *   2. Dynamic discovery by Android `packageId`.
  *   3. Dynamic discovery by app `name` (from `config.json` / `APK_BUILD_ID`).
  *
@@ -21,10 +21,11 @@
  *   6. APKPure (optional `apkpure_url`, otherwise dynamic `app_version` API / `apkeep`)
  *   7. Uptodown (optional `uptodown_url`, otherwise dynamic search)
  *   8. APKCombo (optional `apkcombo_url`, otherwise direct pkg URL / dynamic search)
+ *   9. APKCube (optional `apkcube_url`, otherwise direct pkg URL / dynamic search)
  *
  * Source sharding (OFF by default):
  *   When `SOURCE_SHARDING=on` (or `SOURCE_SHARDING_DEFAULT = true`), the
- *   order of `[apkmirror, apkeep, uptodown, apkcombo]` is rotated per app
+ *   order of `[apkmirror, apkeep, uptodown, apkcombo, apkcube]` is rotated per app
  *   using a deterministic hash of `packageId` to spread load across sources.
  */
 
@@ -37,6 +38,7 @@ const { withApkmirrorPacing } = require('./apkmirror-pacing');
 const { downloadWithGoopdl } = require('./goopdl-downloader');
 const { resolveUptodownUrl } = require('./uptodown-downloader');
 const { resolveApkcomboUrl } = require('./apkcombo-downloader');
+const { resolveApkcubeUrl } = require('./apkcube-downloader');
 const { isChallenge, fetchFromSolverHtml } = require('./cf_get');
 const { openApkmirror, navigateApkmirror, extractVersionCode } = require('./apkmirror-browser');
 const { ABI_MISMATCH, validateDownloadedApkAbi } = require('./apk-abi-validator');
@@ -104,7 +106,7 @@ const SOURCE_PRIORITY = {
 const SOURCE_SHARDING_DEFAULT = false;
 
 /** @constant {string[]} Default rotation pool order when sharding is enabled. */
-const DEFAULT_SHARD_ORDER = ['apkmirror', 'apkeep', 'uptodown', 'apkcombo'];
+const DEFAULT_SHARD_ORDER = ['apkmirror', 'apkeep', 'uptodown', 'apkcombo', 'apkcube'];
 
 /**
  * Return `true` when source sharding is enabled via env or default constant.
@@ -1082,10 +1084,11 @@ async function parallelResolveSources(packageId, version, opts = {}) {
   if (!apiConfigured) {
     console.error('[apkmirror-api-resolve] Skipped: APKMIRROR_API_USER/PASS not set');
   }
-  // All four sources now support optional config overrides with dynamic discovery.
+  // All five sources now support optional config overrides with dynamic discovery.
   const scraperConfigured = true;
   const uptodownConfigured = true;
   const apkcomboConfigured = true;
+  const apkcubeConfigured = true;
 
   const sourceBuckets = {
     apkmirror: [
@@ -1119,6 +1122,12 @@ async function parallelResolveSources(packageId, version, opts = {}) {
       fn: () => (sourceResolvers.apkcombo
         ? sourceResolvers.apkcombo(packageId, version)
         : resolveApkcomboUrl(packageId, version)),
+    }] : [],
+    apkcube: apkcubeConfigured ? [{
+      name: 'apkcube',
+      fn: () => (sourceResolvers.apkcube
+        ? sourceResolvers.apkcube(packageId, version)
+        : resolveApkcubeUrl(packageId, version)),
     }] : [],
   };
 
@@ -1963,6 +1972,26 @@ async function download(packageId, version, outputDir, opts = {}) {
         }
       } catch (e) {
         console.error(`[apkcombo] Failed: ${e.message}`);
+        lastError = e;
+      }
+    } else if (sourceKey === 'apkcube') {
+      console.error(`[apkcube] Attempting fallback download for ${packageId} v${version}`);
+      try {
+        const result = await withSourceTimeout(
+          (async () => {
+            const { url: apkcubeUrl } = await resolveApkcubeUrl(packageId, version);
+            const dl = await downloadWithUrl(apkcubeUrl, outputDir, packageId, version, opts);
+            return { apkcubeUrl, dl };
+          })(),
+          attemptBudget(),
+          'apkcube',
+        );
+        if (acceptMinSdk(result.dl, 'apkcube', { url: result.apkcubeUrl })) {
+          remember(result.apkcubeUrl, 'apkcube');
+          return { ...result.dl, source: 'apkcube', url: result.apkcubeUrl };
+        }
+      } catch (e) {
+        console.error(`[apkcube] Failed: ${e.message}`);
         lastError = e;
       }
     }

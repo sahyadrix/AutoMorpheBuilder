@@ -85,6 +85,7 @@ The dynamic build matrix. Each key is an Android package ID and identifies one b
   "apkpure_url":    "https://apkpure.com/example/com.example.app", // optional override
   "uptodown_url":   "https://example.en.uptodown.com/android",     // optional override
   "apkcombo_url":   "https://apkcombo.com/example/com.example.app", // optional override
+  "apkcube_url":    "https://apkcube.com/com.example.app", // optional override
   "pin_version":    "1.2.3",                   // optional, lock to this APK version
   "apk_version_mode": "recommended",           // optional, or "experimental"
   "pin_patch_tag":  "v1.0.0",                  // optional, lock the patches release tag
@@ -184,13 +185,13 @@ When `apkmirror_path` is omitted — or when the configured slug's `/all-version
 
 When Cloudflare blocks the `/all-versions/` page (403), the downloader falls back to a Chromium session that resolves the slug via the live page HTML.
 
-#### `apkpure_url`, `uptodown_url`, `apkcombo_url` (optional)
+#### `apkpure_url`, `uptodown_url`, `apkcombo_url`, `apkcube_url` (optional)
 
 | | |
 |---|---|
 | Type | `string` (`https://` URL) |
 | Required | no |
-| Examples | `"https://apkpure.com/youtube/com.google.android.youtube"`, `"https://youtube.en.uptodown.com/android"`, `"https://apkcombo.com/youtube/com.google.android.youtube"` |
+| Examples | `"https://apkpure.com/youtube/com.google.android.youtube"`, `"https://youtube.en.uptodown.com/android"`, `"https://apkcombo.com/youtube/com.google.android.youtube"`, `"https://apkcube.com/com.google.android.youtube"` |
 
 Optional per-app URL overrides matching the unified discovery architecture across all four sources:
 
@@ -471,7 +472,7 @@ These GitHub Actions repository variables control runtime behavior without editi
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `SOURCE_SHARDING` | `off` (`false`) | Set to `on` / `true` to deterministically rotate `[apkmirror, apkeep, uptodown, apkcombo]` per app by `packageId` hash across all download steps, spreading load off APKMirror. |
+| `SOURCE_SHARDING` | `off` (`false`) | Set to `on` / `true` to deterministically rotate `[apkmirror, apkeep, uptodown, apkcombo, apkcube]` per app by `packageId` hash across all download steps, spreading load off APKMirror. |
 | `PRE_DOWNLOAD` | `on` | Set to `off` to skip parallel APK pre-downloading in `check-versions`. |
 | `DAILY_BUILDS` | enabled | Set to `paused` to skip scheduled builds while still allowing manual `workflow_dispatch` runs. |
 | `GOOPDL_ON_GITHUB_RUNNERS` | `off` | Set to `on` to install/try optional `goopdl` on GitHub-hosted runners (skipped by default because Google Play's anonymous token dispenser returns HTTP 403 on runner IPs). |

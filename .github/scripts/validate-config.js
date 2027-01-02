@@ -68,6 +68,7 @@ const KNOWN_APP_KEYS = new Set([
   'apkpure_url',
   'uptodown_url',
   'apkcombo_url',
+  'apkcube_url',
   'pin_version',
   'apk_version_mode',
   'pin_patch_tag',
@@ -395,7 +396,7 @@ function validateConfig(config) {
     }
 
     // Optional per-source URL overrides (dynamic discovery runs when omitted or 404)
-    for (const urlKey of ['apkpure_url', 'uptodown_url', 'apkcombo_url']) {
+    for (const urlKey of ['apkpure_url', 'uptodown_url', 'apkcombo_url', 'apkcube_url']) {
       if (!(urlKey in entry)) continue;
       const value = entry[urlKey];
       let valid = false;

@@ -201,7 +201,7 @@ Signed builds are enforced — missing `KEYSTORE_BASE64` or `KEYSTORE_PASSWORD` 
 
 - **Architecture & DPI:** Uses `preferred_arch` (default `arm64-v8a`). On APKMirror, DPI preference is `nodpi` → `120-640dpi` → `480-640dpi` → `120-480dpi` → `240-480dpi`.
 - **Google Play (`goopdl`):** Uses verified ARM64 version codes or APKMirror metadata (never implicit "latest"). Skipped on GitHub-hosted runners unless `GOOPDL_ON_GITHUB_RUNNERS=on`.
-- **Dynamic discovery:** Web providers treat `apkmirror_path`, `apkpure_url`, `uptodown_url`, and `apkcombo_url` as optional overrides and fall back to discovery on missing values or 404s.
+- **Dynamic discovery:** Web providers treat `apkmirror_path`, `apkpure_url`, `uptodown_url`, `apkcombo_url`, and `apkcube_url` as optional overrides and fall back to discovery on missing values or 404s.
 - **APKMirror Chromium session:** Uses a warmed Chromium session with bounded challenge waits/retries; persistent Cloudflare blocks are reported explicitly.
 - **Split bundles & integrity:** XAPK/APKM/APKS bundles are detected by content and merged with APKEditor before package, exact-version, `classes*.dex`, and ABI validation.
 - **Isolated signing:**
@@ -253,7 +253,7 @@ See [`docs/architecture.md`](docs/architecture.md#google-play-first) for full in
 ## Legal notice & license
 
 > [!IMPORTANT]
-> This project downloads and modifies third-party Android applications using Google Play, APKMirror, APKPure, Uptodown, APKCombo, and upstream patch repositories. You are responsible for ensuring that downloading, modifying, and distributing the resulting APKs complies with each app's license, terms of service, and applicable laws. Forking and automated signing do not grant redistribution rights.
+> This project downloads and modifies third-party Android applications using Google Play, APKMirror, APKPure, Uptodown, APKCombo, APKCube, and upstream patch repositories. You are responsible for ensuring that downloading, modifying, and distributing the resulting APKs complies with each app's license, terms of service, and applicable laws. Forking and automated signing do not grant redistribution rights.
 
 Licensed under the **GNU General Public License v3.0**. See [LICENSE](LICENSE).
 

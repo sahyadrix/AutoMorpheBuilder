@@ -6,7 +6,7 @@
  *   - `.github/scripts/validate-config.js`
  *
  * Includes all fork-specific optional source override fields:
- * `apkmirror_path`, `apkpure_url`, `uptodown_url`, and `apkcombo_url`.
+ * `apkmirror_path`, `apkpure_url`, `uptodown_url`, `apkcombo_url`, and `apkcube_url`.
  */
 
 export const SCHEMA_VERSION = '2.0';
@@ -26,7 +26,7 @@ const RE_URI          = /^https?:\/\/\S+$/;
 
 const ARCH_ENUM = ['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'];
 const CLI_BRANCH_ENUM = ['main', 'dev'];
-const OPTIONAL_HTTPS_FIELDS = ['apkpure_url', 'uptodown_url', 'apkcombo_url'];
+const OPTIONAL_HTTPS_FIELDS = ['apkpure_url', 'uptodown_url', 'apkcombo_url', 'apkcube_url'];
 
 function err(errors, path, message) { errors.push({ path, message }); }
 

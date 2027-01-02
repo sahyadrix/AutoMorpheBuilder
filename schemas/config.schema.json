@@ -123,6 +123,12 @@
           "pattern": "^https://",
           "description": "Optional. APKCombo app base URL override. When omitted or returning 404, APKCombo search discovers it dynamically."
         },
+        "apkcube_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://",
+          "description": "Optional. APKCube app base URL override. When omitted or returning 404, APKCube search discovers it dynamically."
+        },
         "pin_version": {
           "type": "string",
           "pattern": "^(?:build-\\d+(?:-[A-Za-z0-9._-]+)?|\\d+(?:\\.\\d+)+(?:[a-z]\\d+)?)$",

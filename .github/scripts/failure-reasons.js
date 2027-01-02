@@ -13,6 +13,7 @@ const SOURCES = [
   { tag: 'apkmirror', name: 'APKMirror' },
   { tag: 'uptodown', name: 'Uptodown' },
   { tag: 'apkcombo', name: 'APKCombo' },
+  { tag: 'apkcube', name: 'APKCube' },
 ];
 
 /** Pure. One short reason per source that was tried, from the downloader's stderr. */

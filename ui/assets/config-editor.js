@@ -25,7 +25,7 @@
 const ARCH_OPTIONS = ['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'];
 const CHANGELOG_OPTIONS = ['summary', 'full'];
 const CLI_BRANCH_OPTIONS = ['main', 'dev'];
-const OVERRIDE_KEYS = ['apkmirror_path', 'apkpure_url', 'uptodown_url', 'apkcombo_url'];
+const OVERRIDE_KEYS = ['apkmirror_path', 'apkpure_url', 'uptodown_url', 'apkcombo_url', 'apkcube_url'];
 const ADVANCED_KEYS = ['additional_patch_repos', 'extra_patches', 'patch_options'];
 const UNIVERSAL_REPO = 'MorpheApp/morphe-patches';
 const UNIVERSAL_PLAY_STORE_PATCH = 'Disable Play Store updates';
@@ -761,6 +761,13 @@ export class ConfigEditor {
       value: app.apkcombo_url || '',
       placeholder: 'https://apkcombo.com/...',
       onInput: (v) => setOptStr('apkcombo_url', v),
+    }));
+    ovGrid.appendChild(makeTextField({
+      label: 'APKCube URL',
+      codeKey: 'apkcube_url',
+      value: app.apkcube_url || '',
+      placeholder: 'https://apkcube.com/...',
+      onInput: (v) => setOptStr('apkcube_url', v),
     }));
     overrides.appendChild(ovGrid);
     body.appendChild(overrides);

@@ -1,0 +1,404 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * @file apkcube-downloader.js
+ * @description
+ * Resolves a direct download URL for a requested app version from APKCube.
+ *
+ * Discovery order:
+ *   1. Explicit `apkcube_url` override in `config.json` (optional).
+ *   2. Direct package-ID URL (`https://apkcube.com/<pkg>`).
+ *   3. Alternate app URL (`https://apkcube.com/app/<pkg>`).
+ *   4. Dynamic search by Android package ID (`https://apkcube.com/search?q=<pkg>`).
+ *   5. Dynamic search by app name (from `config.json` `name` / `buildId`), if different.
+ *
+ * Fetches pages directly first, and falls back to the local CF solver
+ * (`cf_get.fetchFromSolverHtml`) when challenged or blocked (HTTP 403/429/503).
+ *
+ * CLI usage:
+ *   node apkcube-downloader.js <packageId> <version>
+ */
+
+const htmlParser = require('../../src/download/html');
+const { loadConfig } = require('../../src/download/config');
+const {
+  isChallenge,
+  fetchFromSolverHtml,
+  getImpersonateTargets,
+} = require('./cf_get');
+
+// ---------------------------------------------------------------------------
+// 1. Constants & Config Lookup
+// ---------------------------------------------------------------------------
+
+/** @constant {string} Base origin for APKCube requests. */
+const APKCUBE_ORIGIN = 'https://apkcube.com';
+
+/** @constant {string} Search endpoint for dynamic app discovery. */
+const APKCUBE_SEARCH_URL = `${APKCUBE_ORIGIN}/search`;
+
+/** @constant {number} Timeout (ms) for direct HTTP requests. */
+const FETCH_TIMEOUT_MS = 20_000;
+
+/** @constant {string} Fallback User-Agent when impersonation targets are empty. */
+const FALLBACK_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+/**
+ * Generic APKCube path prefixes that appear in site navigation/footer links
+ * and must never be selected as a target app page during search discovery.
+ */
+const IGNORED_APKCUBE_SLUGS = new Set([
+  'search',
+  'category',
+  'categories',
+  'developer',
+  'developers',
+  'about',
+  'contact',
+  'privacy',
+  'terms',
+  'dmca',
+  'blog',
+  'news',
+  'faq',
+  'api',
+  'cdn-cgi',
+  'static',
+  'assets',
+  'login',
+  'register',
+  'android',
+  'apps',
+  'games',
+]);
+
+/**
+ * Return the optional `apkcube_url` override configured for `packageId` in
+ * `config.json`, or `null` when omitted.
+ *
+ * @param {string} packageId Android package name (e.g., `com.example.app`).
+ * @returns {string|null}
+ */
+function getApkcubeUrl(packageId) {
+  const cfg = loadConfig();
+  const buildId = process.env.APK_BUILD_ID || packageId;
+  const entry = cfg?.patch_repos?.[buildId] || cfg?.patch_repos?.[packageId];
+  return typeof entry?.apkcube_url === 'string' && entry.apkcube_url.trim()
+    ? entry.apkcube_url.trim()
+    : null;
+}
+
+/**
+ * Return the configured short app name for `packageId` from `config.json`, or `null`.
+ *
+ * @param {string} packageId
+ * @returns {string|null}
+ */
+function getAppName(packageId) {
+  const cfg = loadConfig();
+  const buildId = process.env.APK_BUILD_ID || packageId;
+  const entry = cfg?.patch_repos?.[buildId] || cfg?.patch_repos?.[packageId];
+  return typeof entry?.name === 'string' && entry.name.trim()
+    ? entry.name.trim()
+    : null;
+}
+
+/**
+ * Resolve the initial base APKCube app URL using the optional `apkcube_url`
+ * override or APKCube's package-name path.
+ *
+ * @param {string} packageId
+ * @returns {string}
+ */
+function buildAppBaseUrl(packageId) {
+  const configured = getApkcubeUrl(packageId);
+  if (configured) {
+    return configured.replace(/\/+$/, '');
+  }
+  return `${APKCUBE_ORIGIN}/${encodeURIComponent(packageId)}`;
+}
+
+/**
+ * Normalize a relative or protocol-relative href against `APKCUBE_ORIGIN`.
+ *
+ * @param {string} href
+ * @returns {string}
+ */
+function toAbsoluteUrl(href) {
+  if (!href) return '';
+  if (/^https?:\/\//i.test(href)) return href;
+  if (href.startsWith('//')) return `https:${href}`;
+  return `${APKCUBE_ORIGIN}${href.startsWith('/') ? '' : '/'}${href}`;
+}
+
+// ---------------------------------------------------------------------------
+// 2. HTTP Fetch with CF Solver Fallback
+// ---------------------------------------------------------------------------
+
+/**
+ * Fetch HTML directly; fall back to `fetchFromSolverHtml` on challenge/403.
+ *
+ * @param {string} url
+ * @returns {Promise<string>}
+ */
+async function fetchHtml(url) {
+  const ua = getImpersonateTargets()[0]?.userAgent || FALLBACK_USER_AGENT;
+
+  try {
+    const res = await fetch(url, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      headers: {
+        'User-Agent': ua,
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+    const text = await res.text();
+    if (res.ok && !isChallenge(res.status, text, res.headers)) {
+      return text;
+    }
+    if (!isChallenge(res.status, text, res.headers)) {
+      const err = new Error(`HTTP ${res.status} for ${url}`);
+      err.status = res.status;
+      throw err;
+    }
+  } catch (err) {
+    if (err && err.status === 404) throw err;
+  }
+
+  // Fall back to the local Cloudflare solver when direct HTTP is challenged.
+  const solved = await fetchFromSolverHtml(url, { timeoutMs: FETCH_TIMEOUT_MS });
+  if (solved && solved.html) {
+    if (solved.status === 404) {
+      const err = new Error(`HTTP 404 for ${url}`);
+      err.status = 404;
+      throw err;
+    }
+    return solved.html;
+  }
+
+  throw new Error(`[apkcube] Failed to fetch ${url} (blocked or CF solver unavailable)`);
+}
+
+// ---------------------------------------------------------------------------
+// 3. Dynamic Search Discovery
+// ---------------------------------------------------------------------------
+
+/**
+ * Extract the best matching APKCube app base URL from search result HTML.
+ * Enforces strict query-token matching so unrelated trending apps are skipped.
+ *
+ * @param {string} html
+ * @param {string} query
+ * @param {object} [opts={}]
+ * @param {string} [opts.excludeUrl]
+ * @returns {string|null}
+ */
+function parseSearchBaseUrl(html, query, opts = {}) {
+  const $ = htmlParser.load(String(html || ''));
+  const exclude = opts.excludeUrl ? opts.excludeUrl.replace(/\/+$/, '').toLowerCase() : '';
+  const rawQuery = String(query || '').trim().toLowerCase();
+  const tokens = rawQuery
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 3 && !['com', 'org', 'net', 'app', 'apps', 'android', 'google'].includes(t));
+
+  const candidates = [];
+  $('a[href]').each((_, el) => {
+    const href = String($(el).attr('href') || '').trim();
+    if (!href) return;
+    let abs;
+    try {
+      abs = new URL(toAbsoluteUrl(href));
+    } catch {
+      return;
+    }
+    if (abs.origin !== APKCUBE_ORIGIN) return;
+    const parts = abs.pathname.split('/').filter(Boolean);
+    if (parts.length === 0 || parts.length > 2) return;
+    const first = parts[0].toLowerCase();
+    if (IGNORED_APKCUBE_SLUGS.has(first)) return;
+    if (first === 'app' && parts.length < 2) return;
+
+    const cleanUrl = `${APKCUBE_ORIGIN}/${parts.join('/')}`;
+    if (exclude && cleanUrl.toLowerCase() === exclude) return;
+
+    const text = `${cleanUrl} ${$(el).text().replace(/\s+/g, ' ').trim()}`.toLowerCase();
+    const pkgMatch = rawQuery.includes('.') && cleanUrl.toLowerCase().includes(rawQuery);
+    const tokenHits = tokens.filter((t) => text.includes(t)).length;
+    if (pkgMatch || (tokens.length > 0 && tokenHits > 0)) {
+      candidates.push({ url: cleanUrl, score: (pkgMatch ? 100 : 0) + tokenHits });
+    }
+  });
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates[0].url;
+}
+
+/**
+ * Search APKCube by package ID first, then app name.
+ *
+ * @param {string} packageId
+ * @param {string|null} appName
+ * @param {object} [opts={}]
+ * @returns {Promise<string|null>}
+ */
+async function discoverApkcubeUrl(packageId, appName, opts = {}) {
+  const queries = [packageId];
+  if (appName && appName.toLowerCase() !== packageId.toLowerCase()) {
+    queries.push(appName);
+  }
+  for (const q of queries) {
+    const searchUrl = `${APKCUBE_SEARCH_URL}?q=${encodeURIComponent(q)}`;
+    console.error(`[apkcube] Discovering app URL via search: ${searchUrl}`);
+    try {
+      const html = await fetchHtml(searchUrl);
+      const found = parseSearchBaseUrl(html, q, opts);
+      if (found) return found;
+    } catch {
+      // Continue to next discovery query.
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// 4. Version Resolution
+// ---------------------------------------------------------------------------
+
+/**
+ * Resolve a direct APKCube download URL for the exact `version` of `packageId`.
+ *
+ * @param {string} packageId
+ * @param {string} version
+ * @returns {Promise<{url: string, source: 'apkcube'}>}
+ */
+async function resolveApkcubeUrl(packageId, version) {
+  const configured = getApkcubeUrl(packageId);
+  const candidateBases = configured
+    ? [configured.replace(/\/+$/, '')]
+    : [
+      `${APKCUBE_ORIGIN}/${encodeURIComponent(packageId)}`,
+      `${APKCUBE_ORIGIN}/app/${encodeURIComponent(packageId)}`,
+    ];
+
+  let appHtml = '';
+  let baseUrl = '';
+
+  // Step 1: Load app listing page directly; fall back to search if not found.
+  for (const candidate of candidateBases) {
+    console.error(`[apkcube] Checking app page: ${candidate}`);
+    try {
+      appHtml = await fetchHtml(candidate);
+      baseUrl = candidate;
+      break;
+    } catch (err) {
+      if (!err || err.status !== 404) throw err;
+    }
+  }
+
+  if (!appHtml) {
+    const discovered = await discoverApkcubeUrl(packageId, getAppName(packageId), {
+      excludeUrl: candidateBases[0],
+    });
+    if (!discovered) {
+      throw new Error(`Could not locate APKCube page for ${packageId}`);
+    }
+    baseUrl = discovered.replace(/\/+$/, '');
+    console.error(`[apkcube] Checking discovered page: ${baseUrl}`);
+    appHtml = await fetchHtml(baseUrl);
+  }
+
+  // Step 2: Check for the requested version on the app page (or its old-versions page).
+  const escapedVersion = String(version).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const versionRegex = new RegExp(`(?:^|[^0-9.])v?${escapedVersion}(?:$|[^0-9.])`);
+
+  const findDownloadLink = (html) => {
+    const $ = htmlParser.load(html);
+    let downloadHref = '';
+    $('a[href]').each((_, el) => {
+      if (downloadHref) return;
+      const href = String($(el).attr('href') || '').trim();
+      const label = $(el).text().replace(/\s+/g, ' ').trim();
+      if (!href) return;
+      const directBinary = /\.(apk|xapk|apkm|apks)(\?|$)/i.test(href) || /\/download\//i.test(href);
+      if (versionRegex.test(label) && directBinary) {
+        downloadHref = toAbsoluteUrl(href);
+      } else if (versionRegex.test(href) && directBinary) {
+        downloadHref = toAbsoluteUrl(href);
+      }
+    });
+    return downloadHref;
+  };
+
+  let downloadUrl = findDownloadLink(appHtml);
+  if (!downloadUrl) {
+    const oldVersionsUrl = `${baseUrl}/old-versions`;
+    console.error(`[apkcube] Checking older versions: ${oldVersionsUrl}`);
+    try {
+      const oldHtml = await fetchHtml(oldVersionsUrl);
+      downloadUrl = findDownloadLink(oldHtml);
+    } catch {
+      // Keep downloadUrl empty; handled below.
+    }
+  }
+
+  if (!downloadUrl) {
+    throw new Error(`[apkcube] Version ${version} not found for ${packageId}`);
+  }
+
+  // If the link is already a direct archive URL, return it immediately.
+  if (/\.(apk|xapk|apkm|apks)(\?|$)/i.test(downloadUrl)) {
+    console.error(`[apkcube] Resolved URL: ${downloadUrl}`);
+    return { url: downloadUrl, source: 'apkcube' };
+  }
+
+  // Step 3: Follow the version download page to extract the final signed archive link.
+  console.error(`[apkcube] Version page: ${downloadUrl}`);
+  const pageHtml = await fetchHtml(downloadUrl);
+  const $p = htmlParser.load(pageHtml);
+  const finalHref =
+    $p('a[href*=".xapk"], a[href*=".apk"], a[href*=".apkm"], a[href*=".apks"]').first().attr('href') ||
+    $p('a[download][href]').first().attr('href') ||
+    '';
+
+  const finalUrl = toAbsoluteUrl(finalHref.trim());
+  if (!finalUrl) {
+    throw new Error(`[apkcube] Download link not found on ${downloadUrl}`);
+  }
+
+  console.error(`[apkcube] Resolved URL: ${finalUrl}`);
+  return { url: finalUrl, source: 'apkcube' };
+}
+
+// ---------------------------------------------------------------------------
+// 5. CLI Entrypoint
+// ---------------------------------------------------------------------------
+
+async function main() {
+  const [packageId, version] = process.argv.slice(2);
+  if (!packageId || !version) {
+    console.error('Usage: node apkcube-downloader.js <packageId> <version>');
+    process.exit(2);
+  }
+  const result = await resolveApkcubeUrl(packageId, version);
+  process.stdout.write(`${JSON.stringify(result)}\n`);
+}
+
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(err?.message || err);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  getApkcubeUrl,
+  buildAppBaseUrl,
+  parseSearchBaseUrl,
+  discoverApkcubeUrl,
+  resolveApkcubeUrl,
+};
