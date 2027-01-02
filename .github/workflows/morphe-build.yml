@@ -34,9 +34,9 @@ permissions:
 
 env:
   # Pin the CF solver container image by immutable digest.
-  # Resolve the current digest with:
+  # Resolve updated digest with:
   #   docker buildx imagetools inspect ghcr.io/sarperavci/cloudflarebypassforscraping:latest
-  CF_SOLVER_IMAGE: ghcr.io/sarperavci/cloudflarebypassforscraping@sha256:<REPLACE_WITH_VERIFIED_DIGEST>
+  CF_SOLVER_IMAGE: ghcr.io/sarperavci/cloudflarebypassforscraping@sha256:8c333c6117d7adf87259c9a85233c29f6017d684ce085200aac33d81dcd8abb7
 
 # Queue builds instead of cancelling a run that may already be publishing.
 # A scheduled run skipped by DAILY_BUILDS=paused gets its own group, or it
